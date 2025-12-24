@@ -1,0 +1,5 @@
+{
+  "name": "OptiView: Camera FOV Simulator",
+  "description": "A professional-grade camera Field of View (FOV) and Depth of Field (DOF) calculator with interactive visualizations and AI-driven optical analysis.",
+  "requestFramePermissions": []
+}
