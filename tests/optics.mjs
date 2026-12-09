@@ -158,4 +158,7 @@ test('two infinite camera ranges can have a finite or unbounded intersection', (
   assert.equal(r.cam1AxialDof.farLimit, Infinity);
   close(r.overlapFarDepth, p.baseline / (2 * Math.tan((17 - r.hfov / 2) * Math.PI / 180)));
   assert.equal(calculate({ ...p, cam1Tilt: 0, cam2Tilt: 0 }).overlapFarDepth, 'Infinity');
+  // Exact parallel inner-ray boundary (tilt == hfov / 2) must remain unbounded under floating-point rounding
+  const half = r.hfov / 2;
+  assert.equal(calculate({ ...p, cam1Tilt: half, cam2Tilt: half }).overlapFarDepth, 'Infinity');
 });

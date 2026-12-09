@@ -104,7 +104,7 @@ export function extendsToInfinity(planes: Plane[]) {
     else if (normal.z < 0) maxSlope = Math.min(maxSlope, -normal.x / normal.z);
     else if (normal.x < 0) return false;
   }
-  return minSlope <= maxSlope;
+  return minSlope <= maxSlope + 1e-12;
 }
 
 export interface SectionResult {

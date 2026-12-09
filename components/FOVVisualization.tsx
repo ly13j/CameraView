@@ -109,15 +109,30 @@ const FOVVisualization: React.FC<Props> = ({ params, results }) => {
         if (i !== 1 && params.isBinocular && results.overlapNearDepth === null) return null;
         if ((p.isFar && isFarInfinite) || !Number.isFinite(p.dist) || p.dist <= 0) return null;
         const vX = getVisualX(p.dist);
-        const vertices = sectionVertices(i === 1 ? common : focused, p.dist);
-        const hasOverlap = vertices.length > 0;
+        const isWorkingPlane = i === 1;
+        const vertices = sectionVertices(isWorkingPlane ? common : focused, p.dist);
         const zs = vertices.map(v => v.z);
         const ys = vertices.map(v => v.y);
-        const width = Math.max(...zs) - Math.min(...zs);
-        const height = Math.max(...ys) - Math.min(...ys);
+        const width = vertices.length > 0 ? Math.max(...zs) - Math.min(...zs) : 0;
+        const height = vertices.length > 0 ? Math.max(...ys) - Math.min(...ys) : 0;
+        // Align WORKING PLANE overlap detection with App.tsx (non-zero area), while
+        // allowing NEAR/FAR limits to highlight degenerate boundary edges or apexes cleanly.
+        const hasOverlap = isWorkingPlane
+          ? width > 1e-6 && height > 1e-6
+          : vertices.length > 0;
         const offsets = isTop ? zs : ys.map(y => -y);
         const yTop = hasOverlap ? centerY + Math.min(...offsets) * scale : centerY;
         const yBottom = hasOverlap ? centerY + Math.max(...offsets) * scale : centerY;
+        const isPointInView = Math.abs(yBottom - yTop) < 1;
+        const fovLabel = !hasOverlap
+          ? '无重合'
+          : width >= 1e-3 && height >= 1e-3
+            ? `FOV: ${width.toFixed(0)} × ${height.toFixed(0)} mm`
+            : height >= 1e-3
+              ? `棱线高: ${height.toFixed(0)} mm`
+              : width >= 1e-3
+                ? `棱线宽: ${width.toFixed(0)} mm`
+                : '边界尖点';
 
         const boxWidth = 175;
         const boxHeight = 82;
@@ -128,15 +143,19 @@ const FOVVisualization: React.FC<Props> = ({ params, results }) => {
           <g key={i}>
             {hasOverlap && (
               <>
-                <line
-                  x1={vX}
-                  y1={yTop}
-                  x2={vX}
-                  y2={yBottom}
-                  stroke={p.color}
-                  strokeWidth={p.weight}
-                  strokeLinecap="round"
-                />
+                {isPointInView ? (
+                  <circle cx={vX} cy={yTop} r="4" fill={p.color} stroke="#020617" strokeWidth="1.5" />
+                ) : (
+                  <line
+                    x1={vX}
+                    y1={yTop}
+                    x2={vX}
+                    y2={yBottom}
+                    stroke={p.color}
+                    strokeWidth={p.weight}
+                    strokeLinecap="round"
+                  />
+                )}
                 <path
                   d={`M ${boxX} ${boxY + boxHeight} L ${vX} ${yTop}`}
                   stroke={p.color}
@@ -175,7 +194,7 @@ const FOVVisualization: React.FC<Props> = ({ params, results }) => {
                 DIST: {p.dist.toFixed(0)} mm
               </text>
               <text x="0" y="70" fill="#475569" fontSize="11.5" fontWeight="bold" textAnchor="middle">
-                {hasOverlap ? `FOV: ${width.toFixed(0)} × ${height.toFixed(0)} mm` : '无重合'}
+                {fovLabel}
               </text>
             </g>
           </g>
