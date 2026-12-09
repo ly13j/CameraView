@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { AxialDofRange, CameraParams, CalculationResults } from '../types';
 import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
 import { focusPlanes, viewPlanes, volumeVertices } from '../services/frustum';
+import { IndustrialCameraModel, ProjectorModel, StereoRigBar } from './CameraHardware3D';
 
 interface Props {
   params: CameraParams;
@@ -40,6 +41,8 @@ const DOFPlane = ({ dist, hfov, vfov, color, label, opacity = 0.1, labelYOffset 
     };
   }, [planeGeo, edgesGeo]);
 
+  const fontSize = Math.max(0.035, Math.min(0.085, height * 0.1));
+
   return (
     <group position={[dist, 0, 0]} rotation={[0, -Math.PI / 2, 0]}>
       <mesh geometry={planeGeo}>
@@ -49,8 +52,8 @@ const DOFPlane = ({ dist, hfov, vfov, color, label, opacity = 0.1, labelYOffset 
         <lineBasicMaterial color={color} transparent opacity={0.6} />
       </lineSegments>
       <Text
-        position={[width / 2 + 0.08, height / 2 + labelYOffset, 0]}
-        fontSize={0.075}
+        position={[width / 2 + fontSize * 0.8, height / 2 + labelYOffset, 0]}
+        fontSize={fontSize}
         color={color}
         anchorX="left"
         anchorY="middle"
@@ -78,12 +81,14 @@ const StereoOverlapVolume = ({ params, results, clipFarMm }: OverlapProps) => {
     const edges = new THREE.EdgesGeometry(geometry);
     geometry.computeBoundingBox();
     const box = geometry.boundingBox!;
+    const boxHeight = box.max.y - box.min.y;
     const labelPos: [number, number, number] = [
       (box.min.x + box.max.x) / 2,
-      box.max.y + Math.max(0.08, (box.max.y - box.min.y) * 0.12),
+      box.max.y + Math.max(0.06, boxHeight * 0.12),
       (box.min.z + box.max.z) / 2
     ];
-    return { geometry, edges, labelPos };
+    const fontSize = Math.max(0.045, Math.min(0.11, boxHeight * 0.14));
+    return { geometry, edges, labelPos, fontSize };
   }, [params, results.hfov, results.vfov, results.cam1AxialDof, results.cam2AxialDof, clipFarMm]);
 
   useEffect(() => {
@@ -98,14 +103,14 @@ const StereoOverlapVolume = ({ params, results, clipFarMm }: OverlapProps) => {
   return (
     <group>
       <mesh geometry={overlapData.geometry}>
-        <meshStandardMaterial color="#10b981" transparent opacity={0.25} side={THREE.DoubleSide} />
+        <meshStandardMaterial color="#10b981" transparent opacity={0.22} side={THREE.DoubleSide} />
       </mesh>
       <lineSegments geometry={overlapData.edges}>
         <lineBasicMaterial color="#10b981" opacity={0.55} transparent />
       </lineSegments>
       <Text
         position={overlapData.labelPos}
-        fontSize={0.1}
+        fontSize={overlapData.fontSize}
         color="#10b981"
         fontWeight="bold"
         anchorY="bottom"
@@ -118,6 +123,7 @@ const StereoOverlapVolume = ({ params, results, clipFarMm }: OverlapProps) => {
 };
 
 interface CameraFrustumProps {
+  kind: 'camera' | 'projector';
   hfov: number;
   vfov: number;
   axialDof?: AxialDofRange;
@@ -125,10 +131,13 @@ interface CameraFrustumProps {
   tilt: number;
   color: string;
   label: string;
+  hardwareScale: number;
+  labelOffset?: [number, number, number];
   showFocus?: boolean;
 }
 
 const CameraFrustum = ({
+  kind,
   hfov,
   vfov,
   axialDof,
@@ -136,6 +145,8 @@ const CameraFrustum = ({
   tilt,
   color,
   label,
+  hardwareScale,
+  labelOffset,
   showFocus = true
 }: CameraFrustumProps) => {
   const hRad = (hfov / 2) * (Math.PI / 180);
@@ -143,7 +154,7 @@ const CameraFrustum = ({
   const planeWidth = 2 * farDrawDistM * Math.tan(hRad);
   const planeHeight = 2 * farDrawDistM * Math.tan(vRad);
 
-  const { frustumGeometry, edgesGeometry } = useMemo(() => {
+  const { frustumGeometry, edgesGeometry, axisGeometry } = useMemo(() => {
     const geo = new THREE.BufferGeometry();
     const p = [
       new THREE.Vector3(0, 0, 0),
@@ -161,39 +172,60 @@ const CameraFrustum = ({
     geo.setAttribute('position', new THREE.BufferAttribute(vertices, 3));
     geo.computeVertexNormals();
     const edges = new THREE.EdgesGeometry(geo);
-    return { frustumGeometry: geo, edgesGeometry: edges };
-  }, [planeWidth, planeHeight, farDrawDistM]);
+
+    // Subtle optical axis centerline from optical center to focus/end depth
+    const axisLen = axialDof ? axialDof.focusDistance / 1000 : farDrawDistM;
+    const axis = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(axisLen, 0, 0)
+    ]);
+
+    return { frustumGeometry: geo, edgesGeometry: edges, axisGeometry: axis };
+  }, [planeWidth, planeHeight, farDrawDistM, axialDof]);
 
   useEffect(() => {
     return () => {
       frustumGeometry.dispose();
       edgesGeometry.dispose();
+      axisGeometry.dispose();
     };
-  }, [frustumGeometry, edgesGeometry]);
+  }, [frustumGeometry, edgesGeometry, axisGeometry]);
 
   const dNearM = axialDof ? axialDof.nearLimit / 1000 : 0;
   const dFocusM = axialDof ? axialDof.focusDistance / 1000 : 0;
   const dFarM = axialDof && Number.isFinite(axialDof.farLimit) ? axialDof.farLimit / 1000 : 0;
 
+  const defaultLabelPos: [number, number, number] = [-0.11 * hardwareScale, 0.1 * hardwareScale, 0];
+  const labelPos = labelOffset ?? defaultLabelPos;
+  const labelFontSize = Math.max(0.022, Math.min(0.075, 0.048 * hardwareScale));
+
   return (
     <group rotation={[0, (tilt * Math.PI) / 180, 0]}>
-      {/* Camera Body */}
-      <mesh position={[-0.1, 0, 0]}>
-        <boxGeometry args={[0.2, 0.15, 0.15]} />
-        <meshStandardMaterial color="#0f172a" />
-      </mesh>
-      {/* Lens */}
-      <mesh position={[0.08, 0, 0]} rotation={[0, 0, -Math.PI / 2]}>
-        <cylinderGeometry args={[0.05, 0.05, 0.1, 16]} />
-        <meshStandardMaterial color="#334155" />
-      </mesh>
+      {kind === 'camera' ? (
+        <IndustrialCameraModel accentColor={color} scale={hardwareScale} />
+      ) : (
+        <ProjectorModel accentColor={color} scale={hardwareScale} />
+      )}
 
-      <Text position={[-0.1, 0.2, 0]} fontSize={0.08} color={color} fontWeight="bold" rotation={[0, -Math.PI / 2, 0]}>
+      <Text
+        position={labelPos}
+        fontSize={labelFontSize}
+        color={color}
+        fontWeight="bold"
+        anchorY="bottom"
+        rotation={[0, -Math.PI / 2, 0]}
+      >
         {label}
       </Text>
 
+      {/* Optical axis centerline */}
+      <lineSegments geometry={axisGeometry}>
+        <lineBasicMaterial color={color} opacity={0.38} transparent />
+      </lineSegments>
+
+      {/* Frustum volume & wireframe */}
       <mesh geometry={frustumGeometry}>
-        <meshStandardMaterial color={color} transparent opacity={0.05} side={THREE.DoubleSide} depthWrite={false} />
+        <meshStandardMaterial color={color} transparent opacity={0.045} side={THREE.DoubleSide} depthWrite={false} />
       </mesh>
       <lineSegments geometry={edgesGeometry}>
         <lineBasicMaterial color={color} opacity={0.22} transparent />
@@ -201,10 +233,10 @@ const CameraFrustum = ({
 
       {showFocus && axialDof && (
         <>
-          <DOFPlane dist={dNearM} hfov={hfov} vfov={vfov} color="#6366f1" label="NEAR" labelYOffset={-0.08} />
+          <DOFPlane dist={dNearM} hfov={hfov} vfov={vfov} color="#6366f1" label="NEAR" labelYOffset={-0.06} />
           <DOFPlane dist={dFocusM} hfov={hfov} vfov={vfov} color="#fbbf24" label="FOCUS" labelYOffset={0} />
           {dFarM > 0 && (
-            <DOFPlane dist={dFarM} hfov={hfov} vfov={vfov} color="#94a3b8" label="FAR" labelYOffset={0.08} />
+            <DOFPlane dist={dFarM} hfov={hfov} vfov={vfov} color="#94a3b8" label="FAR" labelYOffset={0.06} />
           )}
         </>
       )}
@@ -214,6 +246,14 @@ const CameraFrustum = ({
 
 const FOV3DView: React.FC<Props> = ({ params, results }) => {
   const baselineM = params.baseline / 1000;
+  const focusM = params.focusDistance / 1000;
+
+  // Scale hardware proportionally so left camera, center projector, and right camera
+  // never collide on tight baselines while staying clearly visible at large working distances.
+  const baseScale = Math.max(0.32, Math.min(1.6, focusM * 0.85));
+  const hardwareScale = params.isBinocular && baselineM > 1e-4
+    ? Math.max(0.06, Math.min(baseScale, (baselineM * 0.36) / 0.1))
+    : baseScale;
 
   // Unify far clipping across frusta and the stereo overlap volume when DOF extends to infinity.
   // Finite closed overlap volumes need no redundant far cut plane (volumeVertices accepts Infinity).
@@ -236,6 +276,8 @@ const FOV3DView: React.FC<Props> = ({ params, results }) => {
     ? Math.max(cam1DrawMm, cam2DrawMm, results.overlapFarDepth)
     : infinityClipMm;
 
+  const gridY = -Math.max(0.28, 0.25 * hardwareScale + 0.15);
+
   return (
     <div className="bg-white p-6 rounded-xl shadow-lg border border-slate-200">
       <div className="flex items-center justify-between mb-4">
@@ -246,29 +288,36 @@ const FOV3DView: React.FC<Props> = ({ params, results }) => {
       </div>
 
       <div className="relative w-full aspect-video bg-slate-950 rounded-2xl overflow-hidden border border-slate-900 shadow-inner">
-        <Canvas shadows gl={{ antialias: true }}>
-          <ambientLight intensity={0.7} />
-          <pointLight position={[5, 5, 5]} intensity={1.5} />
+        <Canvas shadows gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.15 }}>
+          {/* Three-point studio lighting for metallic housings and coated glass lenses */}
+          <hemisphereLight args={['#dbeafe', '#0f172a', 0.9]} />
+          <directionalLight position={[4, 6, 5]} intensity={1.8} color="#f8fafc" />
+          <directionalLight position={[-4, 3, -4]} intensity={1.1} color="#93c5fd" />
+          <pointLight position={[1.5, 1.5, 2]} intensity={0.9} color="#e0f2fe" />
           <OrbitControls makeDefault />
 
           <Grid
             infiniteGrid
             fadeDistance={25}
             cellColor="#1e293b"
-            sectionSize={1}
-            position={[0, -0.8, 0]}
+            sectionColor="#334155"
+            sectionSize={0.5}
+            position={[0, gridY, 0]}
           />
 
           {/* Cam 1 at -Z (Left) - positive cam1Tilt rotates inward (-Y rotation) */}
           <group position={params.isBinocular ? [0, 0, -baselineM / 2] : [0, 0, 0]}>
             <CameraFrustum
+              kind="camera"
               hfov={results.hfov}
               vfov={results.vfov}
               axialDof={results.cam1AxialDof}
               farDrawDistM={cam1DrawMm / 1000}
               tilt={params.isBinocular ? -params.cam1Tilt : 0}
               color="#3b82f6"
-              label={params.isBinocular ? 'CAM 1 (Left)' : 'CAMERA'}
+              label={params.isBinocular ? 'CAM 1' : 'CAMERA'}
+              hardwareScale={hardwareScale}
+              labelOffset={[-0.12 * hardwareScale, 0.095 * hardwareScale, -0.02 * hardwareScale]}
             />
           </group>
 
@@ -277,29 +326,41 @@ const FOV3DView: React.FC<Props> = ({ params, results }) => {
               {/* Cam 2 at +Z (Right) - positive cam2Tilt rotates inward (+Y rotation) */}
               <group position={[0, 0, baselineM / 2]}>
                 <CameraFrustum
+                  kind="camera"
                   hfov={results.hfov}
                   vfov={results.vfov}
                   axialDof={results.cam2AxialDof}
                   farDrawDistM={cam2DrawMm / 1000}
                   tilt={params.cam2Tilt}
                   color="#a855f7"
-                  label="CAM 2 (Right)"
+                  label="CAM 2"
+                  hardwareScale={hardwareScale}
+                  labelOffset={[-0.12 * hardwareScale, 0.095 * hardwareScale, 0.02 * hardwareScale]}
                 />
               </group>
               <CameraFrustum
+                kind="projector"
                 hfov={params.projectorHfov}
                 vfov={params.projectorVfov}
                 farDrawDistM={projectorDrawMm / 1000}
                 tilt={0}
                 color="#f59e0b"
                 label="PROJECTOR"
+                hardwareScale={hardwareScale * 0.92}
+                labelOffset={[-0.09 * hardwareScale, 0.145 * hardwareScale, 0]}
                 showFocus={false}
+              />
+              <StereoRigBar
+                baselineM={baselineM}
+                cam1Tilt={params.cam1Tilt}
+                cam2Tilt={params.cam2Tilt}
+                scale={hardwareScale}
               />
               <StereoOverlapVolume params={params} results={results} clipFarMm={overlapClipFarMm} />
             </>
           )}
 
-          <PerspectiveCamera makeDefault position={[-2.5, 2, 4.5]} fov={35} />
+          <PerspectiveCamera makeDefault position={[-1.4, 0.95, 2.1]} fov={35} />
         </Canvas>
 
         <div className="absolute top-4 left-4 bg-black/60 px-3 py-1.5 rounded-lg text-[10px] text-white border border-white/10 backdrop-blur-md font-mono uppercase tracking-widest">
