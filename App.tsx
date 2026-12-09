@@ -38,29 +38,42 @@ const App: React.FC = () => {
   const currentDfov = params.isBinocular ? results.overlapDfov : results.dfov;
   const isCloseUp = params.focusDistance < params.focalLength * 10;
 
+  const hasFullFocus = params.isBinocular && results.fullFocusNearDepth !== null;
+  const effectiveNear = hasFullFocus ? results.fullFocusNearDepth : results.overlapNearDepth;
+  const effectiveFar = hasFullFocus ? results.fullFocusFarDepth : results.overlapFarDepth;
+
   const dofSummary = (() => {
     if (params.isBinocular) {
-      if (results.overlapNearDepth === null) return '无重合';
-      if (results.overlapFarDepth === 'Infinity') {
-        return `${results.overlapNearDepth.toFixed(1)} mm ~ ∞`;
+      if (effectiveNear === null) return '无重合';
+      if (effectiveFar === 'Infinity') {
+        return `${effectiveNear.toFixed(1)} mm ~ ∞`;
       }
-      const far = results.overlapFarDepth as number;
-      return `${(far - results.overlapNearDepth).toFixed(1)} mm`;
+      const far = effectiveFar as number;
+      return `${(far - effectiveNear).toFixed(1)} mm`;
     }
     return results.totalDof === 'Infinity' ? '无穷远' : `${results.totalDof} mm`;
   })();
 
   const depthRangeLabel = (() => {
     if (params.isBinocular) {
-      if (results.overlapNearDepth === null) return '无公共合焦区';
+      if (effectiveNear === null) return '无公共合焦区';
       const farStr =
-        results.overlapFarDepth === 'Infinity'
+        effectiveFar === 'Infinity'
           ? '∞'
-          : `${(results.overlapFarDepth as number).toFixed(1)} mm`;
-      return `${results.overlapNearDepth.toFixed(1)} ~ ${farStr}`;
+          : `${(effectiveFar as number).toFixed(1)} mm`;
+      return `${effectiveNear.toFixed(1)} ~ ${farStr}`;
     }
     const farStr = results.farLimit === 'Infinity' ? '∞' : `${Number(results.farLimit).toFixed(1)} mm`;
     return `${Number(results.nearLimit).toFixed(1)} ~ ${farStr}`;
+  })();
+
+  const extremeDepthRangeLabel = (() => {
+    if (!params.isBinocular || results.overlapNearDepth === null) return null;
+    const farStr =
+      results.overlapFarDepth === 'Infinity'
+        ? '∞'
+        : `${(results.overlapFarDepth as number).toFixed(1)} mm`;
+    return `${results.overlapNearDepth.toFixed(1)} ~ ${farStr}`;
   })();
 
   return (
@@ -146,7 +159,9 @@ const App: React.FC = () => {
                   color: 'text-emerald-400'
                 },
                 {
-                  label: params.isBinocular ? '公共前向合焦景深' : '景深 (DOF)',
+                  label: params.isBinocular
+                    ? (hasFullFocus ? '满幅合焦景深' : '局部合焦景深')
+                    : '景深 (DOF)',
                   value: dofSummary,
                   icon: 'fa-layer-group',
                   color: 'text-amber-400'
@@ -221,13 +236,23 @@ const App: React.FC = () => {
                   </div>
                   <div>
                     <span className="text-[10px] text-slate-500 uppercase font-black block mb-2 tracking-tighter">
-                      {params.isBinocular ? '公共合焦前向深度范围' : '合焦景深范围'}
+                      {params.isBinocular
+                        ? (hasFullFocus ? '满幅合焦前向深度范围' : '局部合焦前向深度范围')
+                        : '合焦景深范围'}
                     </span>
                     <div className="text-sm font-bold font-mono text-amber-300">{depthRangeLabel}</div>
                     {params.isBinocular && (
-                      <div className="text-[10px] text-slate-500 mt-1 font-mono">
-                        沿轴对焦: L {results.cam1AxialDof.focusDistance.toFixed(1)} mm / R{' '}
-                        {results.cam2AxialDof.focusDistance.toFixed(1)} mm
+                      <div className="text-[10px] text-slate-500 mt-1 font-mono space-y-0.5">
+                        {hasFullFocus && extremeDepthRangeLabel && (
+                          <div>极值范围: {extremeDepthRangeLabel}</div>
+                        )}
+                        {!hasFullFocus && results.overlapNearDepth !== null && (
+                          <div className="text-amber-400/80">倾角/浅景深下无全幅同时合焦平面</div>
+                        )}
+                        <div>
+                          沿轴对焦: L {results.cam1AxialDof.focusDistance.toFixed(1)} mm / R{' '}
+                          {results.cam2AxialDof.focusDistance.toFixed(1)} mm
+                        </div>
                       </div>
                     )}
                   </div>

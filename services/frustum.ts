@@ -107,6 +107,86 @@ export function extendsToInfinity(planes: Plane[]) {
   return minSlope <= maxSlope + 1e-12;
 }
 
+function zRangeAtDepth(commonPlanes: Plane[], x: number): [number, number] | null {
+  let lo = -Infinity;
+  let hi = Infinity;
+  const tol = -1e-9 * Math.max(1, Math.abs(x));
+  for (const { normal, constant } of commonPlanes) {
+    const rhs = normal.x * x + constant;
+    if (normal.z > 1e-12) lo = Math.max(lo, -rhs / normal.z);
+    else if (normal.z < -1e-12) hi = Math.min(hi, -rhs / normal.z);
+    else if (rhs < tol) return null;
+  }
+  return hi > lo + 1e-9 ? [lo, hi] : null;
+}
+
+// Compute the exact X-depth interval [near, far] over which the entire horizontal
+// common FOV width at depth X lies simultaneously inside all focusPlanes.
+export function fullFocusDepthRange(
+  commonPlanes: Plane[],
+  focusBoundPlanes: Plane[]
+): { near: number; far: number } | null {
+  const y0 = new Plane(new Vector3(0, 1, 0), 0);
+  const x0 = depthPlane(0);
+  const bounds2d = [...commonPlanes, x0];
+  const xs: number[] = [];
+  for (let i = 0; i < bounds2d.length; i++) {
+    for (let j = 0; j < i; j++) {
+      const p = vertex(y0, bounds2d[i], bounds2d[j], bounds2d);
+      if (p) xs.push(p.x);
+    }
+  }
+  if (!xs.length) return null;
+  xs.sort((a, b) => a - b);
+  const uniq: number[] = [xs[0]];
+  for (let i = 1; i < xs.length; i++) {
+    if (xs[i] - uniq[uniq.length - 1] > 1e-7) uniq.push(xs[i]);
+  }
+
+  const intervals: [number, number][] = [];
+  for (let i = 0; i < uniq.length - 1; i++) intervals.push([uniq[i], uniq[i + 1]]);
+  if (extendsToInfinity(commonPlanes)) intervals.push([uniq[uniq.length - 1], Infinity]);
+
+  let bestLo = Infinity;
+  let bestHi = -Infinity;
+  for (const [a, b] of intervals) {
+    const step = Number.isFinite(b) ? (b - a) * 0.25 : Math.max(1, Math.abs(a) * 0.1);
+    const t1 = a + step;
+    const t2 = Number.isFinite(b) ? b - step : a + 2 * step;
+    const r1 = zRangeAtDepth(commonPlanes, t1);
+    const r2 = zRangeAtDepth(commonPlanes, t2);
+    if (!r1 || !r2) continue;
+
+    // Between vertices of the 2D common polygon, z_L(x) and z_R(x) are strictly linear.
+    const aL = (r2[0] - r1[0]) / (t2 - t1);
+    const bL = r1[0] - aL * t1;
+    const aR = (r2[1] - r1[1]) / (t2 - t1);
+    const bR = r1[1] - aR * t1;
+
+    let lo = a;
+    let hi = b;
+    let feasible = true;
+    for (const { normal, constant } of focusBoundPlanes) {
+      for (const [alpha, beta] of [[aL, bL], [aR, bR]] as const) {
+        const A = normal.x + normal.z * alpha;
+        const B = normal.z * beta + constant;
+        if (A > 1e-12) lo = Math.max(lo, -B / A);
+        else if (A < -1e-12) hi = Math.min(hi, -B / A);
+        else if (B < -1e-9 * Math.max(1, Math.abs(a))) {
+          feasible = false;
+          break;
+        }
+      }
+      if (!feasible) break;
+    }
+    if (feasible && lo <= hi + 1e-9) {
+      bestLo = Math.min(bestLo, lo);
+      bestHi = Math.max(bestHi, hi);
+    }
+  }
+  return bestLo <= bestHi + 1e-9 ? { near: bestLo, far: bestHi } : null;
+}
+
 export interface SectionResult {
   width: number;
   height: number;

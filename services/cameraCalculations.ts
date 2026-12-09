@@ -1,5 +1,5 @@
 import { AxialDofRange, CameraParams, CalculationResults } from '../types';
-import { extendsToInfinity, focusPlanes, section, viewPlanes, volumeVertices } from './frustum';
+import { extendsToInfinity, focusPlanes, fullFocusDepthRange, section, viewPlanes, volumeVertices } from './frustum';
 
 export function centerOnFocus(params: Omit<CameraParams, 'cam1Tilt' | 'cam2Tilt'>): CameraParams {
   const tilt = Math.atan2(params.baseline / 2, params.focusDistance) * 180 / Math.PI;
@@ -79,7 +79,8 @@ export const calculateCameraMetrics = (params: CameraParams): CalculationResults
   // Compute common in-focus volume extent along world depth axis X
   let overlapNearDepth: number | null = null;
   let overlapFarDepth: number | string | null = null;
-  const focusedPlanes = [...planes, ...focusPlanes(params, cam1AxialDof, cam2AxialDof)];
+  const dofPlanes = focusPlanes(params, cam1AxialDof, cam2AxialDof);
+  const focusedPlanes = [...planes, ...dofPlanes];
   const focusedPoints = volumeVertices(focusedPlanes, 0, Infinity);
   if (focusedPoints.length > 0) {
     overlapNearDepth = Math.min(...focusedPoints.map(p => p.x));
@@ -87,6 +88,13 @@ export const calculateCameraMetrics = (params: CameraParams): CalculationResults
       ? 'Infinity'
       : Math.max(...focusedPoints.map(p => p.x));
   }
+
+  // Compute full-FOV in-focus depth range where the entire common section width is in focus
+  const fullFocus = fullFocusDepthRange(planes, dofPlanes);
+  const fullFocusNearDepth = fullFocus ? fullFocus.near : null;
+  const fullFocusFarDepth = fullFocus
+    ? (Number.isFinite(fullFocus.far) ? fullFocus.far : 'Infinity')
+    : null;
 
   // Dimensions at nominal DOF limits
   const nearFovWidth = 2 * nearVal * tanH;
@@ -127,6 +135,8 @@ export const calculateCameraMetrics = (params: CameraParams): CalculationResults
     cam2AxialDof,
     overlapNearDepth,
     overlapFarDepth,
+    fullFocusNearDepth,
+    fullFocusFarDepth,
     convergenceDist,
     overlapWidthFocus,
     overlapWidthNear,

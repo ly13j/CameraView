@@ -44,22 +44,31 @@ const FOVVisualization: React.FC<Props> = ({ params, results }) => {
   const availHalfY = (bottomBound - topBound) / 2;
 
   const dFocus = params.focusDistance;
+  const hasFullFocus = params.isBinocular && results.fullFocusNearDepth !== null;
+  const targetNear = hasFullFocus ? results.fullFocusNearDepth : results.overlapNearDepth;
+  const targetFar = hasFullFocus ? results.fullFocusFarDepth : results.overlapFarDepth;
+
+  const hasFiniteTargetFar = typeof targetFar === 'number' && Number.isFinite(targetFar);
   const hasFiniteOverlapFar = typeof results.overlapFarDepth === 'number' && Number.isFinite(results.overlapFarDepth);
   const hasFiniteNominalFar = results.farLimit !== 'Infinity' && Number.isFinite(Number(results.farLimit));
 
-  const dNear = params.isBinocular && results.overlapNearDepth !== null
-    ? results.overlapNearDepth
+  const dNear = params.isBinocular && targetNear !== null
+    ? targetNear
     : Number(results.nearLimit);
   const isFarInfinite = params.isBinocular
-    ? results.overlapFarDepth === 'Infinity' || (!hasFiniteOverlapFar && !hasFiniteNominalFar)
+    ? targetFar === 'Infinity' || (!hasFiniteTargetFar && !hasFiniteNominalFar)
     : !hasFiniteNominalFar;
   const dFar = isFarInfinite
     ? Math.max(dFocus, dNear) * 2.0
-    : params.isBinocular && hasFiniteOverlapFar
-      ? (results.overlapFarDepth as number)
+    : params.isBinocular && hasFiniteTargetFar
+      ? (targetFar as number)
       : Number(results.farLimit);
 
-  const dMax = Math.max(dFar, dFocus) * 1.15;
+  // Keep the full green volume (including extreme apexes) comfortably inside the viewport
+  const volumeFarRef = params.isBinocular && hasFiniteOverlapFar
+    ? Math.max(dFar, results.overlapFarDepth as number)
+    : dFar;
+  const dMax = Math.max(volumeFarRef, dFocus) * 1.15;
 
   const devices = viewPlanes(params, results.hfov, results.vfov);
   const common = devices.flat();

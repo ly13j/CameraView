@@ -52,6 +52,9 @@ export interface CalculationResults {
   // Common in-focus volume extent along world depth axis X (mm)
   overlapNearDepth: number | null;
   overlapFarDepth: number | string | null;
+  // Full-FOV in-focus range along X where the entire common section width is simultaneously in focus
+  fullFocusNearDepth: number | null;
+  fullFocusFarDepth: number | string | null;
   // Stereo results
   convergenceDist?: number | string;
   overlapWidthFocus: number;

@@ -162,3 +162,25 @@ test('two infinite camera ranges can have a finite or unbounded intersection', (
   const half = r.hfov / 2;
   assert.equal(calculate({ ...p, cam1Tilt: half, cam2Tilt: half }).overlapFarDepth, 'Infinity');
 });
+
+test('full-FOV in-focus depth gives non-zero full-width coverage at both limits', async () => {
+  const { centerOnFocus } = await server.ssrLoadModule('/services/cameraCalculations.ts');
+  const { section, sectionVertices } = await server.ssrLoadModule('/services/frustum.ts');
+  const p = centerOnFocus(projectorSetup);
+  const r = calculate(p);
+  assert.ok(r.fullFocusNearDepth !== null && typeof r.fullFocusFarDepth === 'number');
+  assert.ok(r.fullFocusNearDepth > r.overlapNearDepth && r.fullFocusFarDepth < r.overlapFarDepth);
+  const common = viewPlanes(p, r.hfov, r.vfov).flat();
+  const focused = [...common, ...focusPlanes(p, r.cam1AxialDof, r.cam2AxialDof)];
+  for (const d of [r.fullFocusNearDepth, r.fullFocusFarDepth]) {
+    const c = section(common, d);
+    const fv = sectionVertices(focused, d);
+    const fw = Math.max(...fv.map(v => v.z)) - Math.min(...fv.map(v => v.z));
+    close(fw, c.width, 1e-4);
+    assert.ok(fw > 300);
+  }
+  // Wide baseline with shallow DOF has no full-width in-focus plane
+  const shallow = calculate(centerOnFocus({ ...defaults, baseline: 300, focusDistance: 500 }));
+  assert.equal(shallow.fullFocusNearDepth, null);
+  assert.equal(shallow.fullFocusFarDepth, null);
+});
