@@ -125,3 +125,37 @@ test('thin-lens close-up magnification matches exact working distance formula', 
   close(r.thinLensObjectWidth, r.sensorWidth);
   close(r.thinLensObjectHeight, r.sensorHeight);
 });
+
+const projectorSetup = {
+  ...defaults, resWidth: 1600, resHeight: 1200, focalLength: 4.3, aperture: 4,
+  focusDistance: 500, baseline: 90, cocMode: 'diagonal', cocRatio: 1730,
+  projectorHfov: 55, projectorVfov: 40
+};
+
+test('center of projector edge sets vertical FOV; near limit clips to a line', async () => {
+  const { centerOnFocus } = await server.ssrLoadModule('/services/cameraCalculations.ts');
+  const { sectionVertices } = await server.ssrLoadModule('/services/frustum.ts');
+  const p = centerOnFocus(projectorSetup);
+  const r = calculate(p);
+  close(r.overlapVfov, 40);
+  const common = viewPlanes(p, r.hfov, r.vfov).flat();
+  const focused = [...common, ...focusPlanes(p, r.cam1AxialDof, r.cam2AxialDof)];
+  const edge = sectionVertices(focused, r.overlapNearDepth);
+  assert.ok(edge.length > 0);
+  close(Math.max(...edge.map(v => v.z)) - Math.min(...edge.map(v => v.z)), 0);
+  assert.ok(Math.max(...edge.map(v => v.y)) > 0);
+});
+
+test('a single finite camera depth bounds the common focus volume', () => {
+  const r = calculate({ ...projectorSetup, focusDistance: 1000, cam1Tilt: 32, cam2Tilt: 0 });
+  assert.equal(r.cam1AxialDof.farLimit, Infinity);
+  close(r.overlapFarDepth, r.cam2AxialDof.farLimit);
+});
+
+test('two infinite camera ranges can have a finite or unbounded intersection', () => {
+  const p = { ...defaults, baseline: 30000, focusDistance: 50000, cam1Tilt: 17, cam2Tilt: 17 };
+  const r = calculate(p);
+  assert.equal(r.cam1AxialDof.farLimit, Infinity);
+  close(r.overlapFarDepth, p.baseline / (2 * Math.tan((17 - r.hfov / 2) * Math.PI / 180)));
+  assert.equal(calculate({ ...p, cam1Tilt: 0, cam2Tilt: 0 }).overlapFarDepth, 'Infinity');
+});

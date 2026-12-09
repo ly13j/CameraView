@@ -2,7 +2,6 @@ import React, { useState, useMemo } from 'react';
 import ParameterControls from './components/ParameterControls';
 import FOVVisualization from './components/FOVVisualization';
 import FOV3DView from './components/FOV3DView';
-import AIInsights from './components/AIInsights';
 import { CameraParams } from './types';
 import { calculateCameraMetrics, centerOnFocus } from './services/cameraCalculations';
 
@@ -334,8 +333,6 @@ const App: React.FC = () => {
               </div>
             </div>
 
-            {/* On-demand AI Diagnostics */}
-            <AIInsights params={params} results={results} />
           </div>
         </div>
       </main>

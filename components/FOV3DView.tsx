@@ -216,7 +216,10 @@ const FOV3DView: React.FC<Props> = ({ params, results }) => {
   const baselineM = params.baseline / 1000;
 
   // Unify far clipping across frusta and the stereo overlap volume when DOF extends to infinity
-  const infinityClipMm = params.focusDistance * 2.0;
+  const overlapClipFarMm = typeof results.overlapFarDepth === 'number'
+    ? results.overlapFarDepth
+    : 2 * Math.max(params.focusDistance, results.overlapNearDepth ?? 0);
+  const infinityClipMm = Math.max(params.focusDistance * 2, overlapClipFarMm);
   const cam1Cos = Math.max(Math.cos((params.cam1Tilt * Math.PI) / 180), 0.1);
   const cam2Cos = Math.max(Math.cos((params.cam2Tilt * Math.PI) / 180), 0.1);
   const cam1DrawMm = Number.isFinite(results.cam1AxialDof.farLimit)
@@ -225,11 +228,6 @@ const FOV3DView: React.FC<Props> = ({ params, results }) => {
   const cam2DrawMm = Number.isFinite(results.cam2AxialDof.farLimit)
     ? results.cam2AxialDof.farLimit
     : infinityClipMm / cam2Cos;
-
-  const bothFinite = Number.isFinite(results.cam1AxialDof.farLimit) && Number.isFinite(results.cam2AxialDof.farLimit);
-  const overlapClipFarMm = bothFinite
-    ? Math.max(cam1DrawMm, cam2DrawMm) * (1 + Math.tan((results.hfov * Math.PI) / 360))
-    : infinityClipMm;
 
   const projectorDrawMm = typeof results.overlapFarDepth === 'number' && Number.isFinite(results.overlapFarDepth)
     ? Math.max(cam1DrawMm, cam2DrawMm, results.overlapFarDepth)

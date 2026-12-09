@@ -1,7 +1,7 @@
 import React from 'react';
 import { CameraParams, CalculationResults } from '../types';
 import { Vector3 } from 'three';
-import { focusPlanes, section, viewPlanes, volumeVertices } from '../services/frustum';
+import { focusPlanes, sectionVertices, viewPlanes, volumeVertices } from '../services/frustum';
 
 type Point = [number, number];
 
@@ -54,7 +54,7 @@ const FOVVisualization: React.FC<Props> = ({ params, results }) => {
     ? results.overlapFarDepth === 'Infinity' || (!hasFiniteOverlapFar && !hasFiniteNominalFar)
     : !hasFiniteNominalFar;
   const dFar = isFarInfinite
-    ? dFocus * 2.0
+    ? Math.max(dFocus, dNear) * 2.0
     : params.isBinocular && hasFiniteOverlapFar
       ? (results.overlapFarDepth as number)
       : Number(results.farLimit);
@@ -101,22 +101,23 @@ const FOVVisualization: React.FC<Props> = ({ params, results }) => {
     const drawPlanes = () => {
       const planes = [
         { dist: dNear, color: '#6366f1', label: 'NEAR LIMIT', weight: 2, isFar: false },
-        { dist: dFocus, color: '#fbbf24', label: 'FOCUS PLANE', weight: 4, isFar: false },
+        { dist: dFocus, color: '#fbbf24', label: 'WORKING PLANE', weight: 4, isFar: false },
         { dist: dFar, color: '#94a3b8', label: 'FAR LIMIT', weight: 2, isFar: true }
       ];
 
       return planes.map((p, i) => {
+        if (i !== 1 && params.isBinocular && results.overlapNearDepth === null) return null;
         if ((p.isFar && isFarInfinite) || !Number.isFinite(p.dist) || p.dist <= 0) return null;
         const vX = getVisualX(p.dist);
-        const coverage = section(common, p.dist);
-        const hasOverlap = coverage.width > 0;
-
-        const yTop = hasOverlap
-          ? centerY + (isTop ? coverage.minZ : -coverage.maxY) * scale
-          : centerY;
-        const yBottom = hasOverlap
-          ? centerY + (isTop ? coverage.maxZ : -coverage.minY) * scale
-          : centerY;
+        const vertices = sectionVertices(i === 1 ? common : focused, p.dist);
+        const hasOverlap = vertices.length > 0;
+        const zs = vertices.map(v => v.z);
+        const ys = vertices.map(v => v.y);
+        const width = Math.max(...zs) - Math.min(...zs);
+        const height = Math.max(...ys) - Math.min(...ys);
+        const offsets = isTop ? zs : ys.map(y => -y);
+        const yTop = hasOverlap ? centerY + Math.min(...offsets) * scale : centerY;
+        const yBottom = hasOverlap ? centerY + Math.max(...offsets) * scale : centerY;
 
         const boxWidth = 175;
         const boxHeight = 82;
@@ -174,7 +175,7 @@ const FOVVisualization: React.FC<Props> = ({ params, results }) => {
                 DIST: {p.dist.toFixed(0)} mm
               </text>
               <text x="0" y="70" fill="#475569" fontSize="11.5" fontWeight="bold" textAnchor="middle">
-                {hasOverlap ? `FOV: ${coverage.width.toFixed(0)} × ${coverage.height.toFixed(0)} mm` : '无重合'}
+                {hasOverlap ? `FOV: ${width.toFixed(0)} × ${height.toFixed(0)} mm` : '无重合'}
               </text>
             </g>
           </g>

@@ -1,5 +1,5 @@
 import { AxialDofRange, CameraParams, CalculationResults } from '../types';
-import { focusPlanes, section, viewPlanes, volumeVertices } from './frustum';
+import { extendsToInfinity, focusPlanes, section, viewPlanes, volumeVertices } from './frustum';
 
 export function centerOnFocus(params: Omit<CameraParams, 'cam1Tilt' | 'cam2Tilt'>): CameraParams {
   const tilt = Math.atan2(params.baseline / 2, params.focusDistance) * 180 / Math.PI;
@@ -79,18 +79,13 @@ export const calculateCameraMetrics = (params: CameraParams): CalculationResults
   // Compute common in-focus volume extent along world depth axis X
   let overlapNearDepth: number | null = null;
   let overlapFarDepth: number | string | null = null;
-  const bothFinite = Number.isFinite(cam1AxialDof.farLimit) && Number.isFinite(cam2AxialDof.farLimit);
-  const maxAxialFar = bothFinite
-    ? Math.max(cam1AxialDof.farLimit, cam2AxialDof.farLimit)
-    : s * 2.5;
-  const clipFar = maxAxialFar * (1 + Math.tan((hfov * Math.PI) / 360));
   const focusedPlanes = [...planes, ...focusPlanes(params, cam1AxialDof, cam2AxialDof)];
-  const focusedPoints = volumeVertices(focusedPlanes, 0, clipFar);
+  const focusedPoints = volumeVertices(focusedPlanes, 0, Infinity);
   if (focusedPoints.length > 0) {
     overlapNearDepth = Math.min(...focusedPoints.map(p => p.x));
-    overlapFarDepth = bothFinite
-      ? Math.max(...focusedPoints.map(p => p.x))
-      : 'Infinity';
+    overlapFarDepth = extendsToInfinity(focusedPlanes)
+      ? 'Infinity'
+      : Math.max(...focusedPoints.map(p => p.x));
   }
 
   // Dimensions at nominal DOF limits

@@ -80,7 +80,8 @@ function vertex(a: Plane, b: Plane, c: Plane, bounds: Plane[]) {
 }
 
 export function volumeVertices(planes: Plane[], near: number, far: number) {
-  const bounds = [...planes, depthPlane(near), depthPlane(far, -1)];
+  const bounds = [...planes, depthPlane(near)];
+  if (Number.isFinite(far)) bounds.push(depthPlane(far, -1));
   const points: Vector3[] = [];
   for (let i = 0; i < bounds.length; i++) {
     for (let j = 0; j < i; j++) {
@@ -91,6 +92,19 @@ export function volumeVertices(planes: Plane[], near: number, far: number) {
     }
   }
   return points;
+}
+
+// A nonempty intersection extends to infinity if it admits a forward ray.
+// Mirror symmetry in Y allows checking directions (1, 0, slope).
+export function extendsToInfinity(planes: Plane[]) {
+  let minSlope = -Infinity;
+  let maxSlope = Infinity;
+  for (const { normal } of planes) {
+    if (normal.z > 0) minSlope = Math.max(minSlope, -normal.x / normal.z);
+    else if (normal.z < 0) maxSlope = Math.min(maxSlope, -normal.x / normal.z);
+    else if (normal.x < 0) return false;
+  }
+  return minSlope <= maxSlope;
 }
 
 export interface SectionResult {
@@ -105,7 +119,7 @@ export interface SectionResult {
   maxY: number;
 }
 
-export function section(planes: Plane[], depth: number): SectionResult {
+export function sectionVertices(planes: Plane[], depth: number) {
   const cut = depthPlane(depth);
   const points: Vector3[] = [];
   for (let i = 0; i < planes.length; i++) {
@@ -114,6 +128,11 @@ export function section(planes: Plane[], depth: number): SectionResult {
       if (p) points.push(p);
     }
   }
+  return points;
+}
+
+export function section(planes: Plane[], depth: number): SectionResult {
+  const points = sectionVertices(planes, depth);
   if (!points.length) {
     return { width: 0, height: 0, hfov: 0, dfov: 0, vfov: 0, minZ: 0, maxZ: 0, minY: 0, maxY: 0 };
   }
@@ -132,7 +151,20 @@ export function section(planes: Plane[], depth: number): SectionResult {
     // avoids overestimating VFOV when the overlap region is off-center in Z.
     const verticalAtPoint = 2 * Math.atan2(Math.abs(p.y), Math.hypot(depth, p.z));
     if (verticalAtPoint > maxVerticalAngle) maxVerticalAngle = verticalAtPoint;
-    for (const q of points) diagonal = Math.max(diagonal, p.angleTo(q));
+    for (const q of points) {
+      diagonal = Math.max(diagonal, p.angleTo(q));
+      if (q.z <= p.z) continue;
+      // On the chord y = m*z + b, elevation is extremal at z = m*depth²/b.
+      // Every chord lies inside the convex section, including its boundary edges.
+      const m = (q.y - p.y) / (q.z - p.z);
+      const b = p.y - m * p.z;
+      if (b === 0) continue;
+      const z = m * depth * depth / b;
+      if (z > p.z && z < q.z) {
+        const angle = 2 * Math.atan2(Math.abs(m * z + b), Math.hypot(depth, z));
+        maxVerticalAngle = Math.max(maxVerticalAngle, angle);
+      }
+    }
   }
   return {
     width: right - left,
