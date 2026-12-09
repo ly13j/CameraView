@@ -19,7 +19,7 @@ const App: React.FC = () => {
     cocRatio: 1730,
     isBinocular: true,
     baseline: 90,
-    projectorHfov: 60,
+    projectorHfov: 55,
     projectorVfov: 40,
     syncCameras: true
   }));
