@@ -1,5 +1,5 @@
 // Millimetres. X is forward, Y is up, Z is right. Each plane faces inward.
-import type { CameraParams } from '../types';
+import type { AxialDofRange, CameraParams } from '../types';
 import { Plane, Vector3 } from 'three';
 
 export function cameraPlanes(origin: number, yaw: number, hfov: number, vfov: number) {
@@ -29,16 +29,36 @@ export function viewPlanes(params: CameraParams, hfov: number, vfov: number) {
 }
 
 // Clip each frustum along its own optical axis to obtain the common in-focus volume.
-export function focusPlanes(params: { isBinocular: boolean; baseline: number; cam1Tilt: number; cam2Tilt: number }, near: number, far: number) {
-  const poses = params.isBinocular
-    ? [[-params.baseline / 2, params.cam1Tilt], [params.baseline / 2, -params.cam2Tilt]]
-    : [[0, 0]];
-  return poses.flatMap(([origin, angle]) => {
+// Supports either a shared (near, far) range or per-camera axial ranges aligned to the working plane.
+export function focusPlanes(
+  params: { isBinocular: boolean; baseline: number; cam1Tilt: number; cam2Tilt: number },
+  nearOrCam1: number | AxialDofRange,
+  farOrCam2: number | AxialDofRange
+) {
+  const cam1Range: { nearLimit: number; farLimit: number } =
+    typeof nearOrCam1 === 'number'
+      ? { nearLimit: nearOrCam1, farLimit: farOrCam2 as number }
+      : nearOrCam1;
+  const cam2Range: { nearLimit: number; farLimit: number } =
+    typeof nearOrCam1 === 'number'
+      ? { nearLimit: nearOrCam1, farLimit: farOrCam2 as number }
+      : (farOrCam2 as AxialDofRange);
+
+  const poses: [number, number, { nearLimit: number; farLimit: number }][] = params.isBinocular
+    ? [
+        [-params.baseline / 2, params.cam1Tilt, cam1Range],
+        [params.baseline / 2, -params.cam2Tilt, cam2Range]
+      ]
+    : [[0, 0, cam1Range]];
+
+  return poses.flatMap(([origin, angle, range]) => {
     const yaw = angle * Math.PI / 180;
     const axis = new Vector3(Math.cos(yaw), 0, Math.sin(yaw));
     const offset = origin * axis.z;
-    const planes = [new Plane(axis, -offset - near)];
-    if (Number.isFinite(far)) planes.push(new Plane(axis.clone().negate(), offset + far));
+    const planes = [new Plane(axis, -offset - range.nearLimit)];
+    if (Number.isFinite(range.farLimit)) {
+      planes.push(new Plane(axis.clone().negate(), offset + range.farLimit));
+    }
     return planes;
   });
 }
@@ -73,7 +93,19 @@ export function volumeVertices(planes: Plane[], near: number, far: number) {
   return points;
 }
 
-export function section(planes: Plane[], depth: number) {
+export interface SectionResult {
+  width: number;
+  height: number;
+  hfov: number;
+  vfov: number;
+  dfov: number;
+  minZ: number;
+  maxZ: number;
+  minY: number;
+  maxY: number;
+}
+
+export function section(planes: Plane[], depth: number): SectionResult {
   const cut = depthPlane(depth);
   const points: Vector3[] = [];
   for (let i = 0; i < planes.length; i++) {
@@ -82,19 +114,35 @@ export function section(planes: Plane[], depth: number) {
       if (p) points.push(p);
     }
   }
+  if (!points.length) {
+    return { width: 0, height: 0, hfov: 0, dfov: 0, vfov: 0, minZ: 0, maxZ: 0, minY: 0, maxY: 0 };
+  }
   const left = Math.min(...points.map(p => p.z));
   const right = Math.max(...points.map(p => p.z));
   const top = Math.max(...points.map(p => p.y));
-  if (!(right > left && top > 0)) return { width: 0, height: 0, hfov: 0, dfov: 0, vfov: 0 };
+  const bottom = Math.min(...points.map(p => p.y));
+  if (!(right > left && top > 0)) {
+    return { width: 0, height: 0, hfov: 0, dfov: 0, vfov: 0, minZ: 0, maxZ: 0, minY: 0, maxY: 0 };
+  }
   const degrees = 180 / Math.PI;
   let diagonal = 0;
+  let maxVerticalAngle = 0;
   for (const p of points) {
+    // True vertical subtended angle at this point's horizontal radius sqrt(x^2 + z^2)
+    // avoids overestimating VFOV when the overlap region is off-center in Z.
+    const verticalAtPoint = 2 * Math.atan2(Math.abs(p.y), Math.hypot(depth, p.z));
+    if (verticalAtPoint > maxVerticalAngle) maxVerticalAngle = verticalAtPoint;
     for (const q of points) diagonal = Math.max(diagonal, p.angleTo(q));
   }
   return {
-    width: right - left, height: 2 * top,
+    width: right - left,
+    height: top - bottom,
     hfov: (Math.atan2(right, depth) - Math.atan2(left, depth)) * degrees,
-    vfov: 2 * Math.atan2(top, depth) * degrees,
-    dfov: diagonal * degrees
+    vfov: maxVerticalAngle * degrees,
+    dfov: diagonal * degrees,
+    minZ: left,
+    maxZ: right,
+    minY: bottom,
+    maxY: top
   };
 }

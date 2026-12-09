@@ -9,7 +9,7 @@ const { focusPlanes, viewPlanes, volumeVertices } = await server.ssrLoadModule('
 const defaults = {
   resWidth: 2448, resHeight: 2048, pixelSize: 3.45, focalLength: 25, aperture: 2.8,
   focusDistance: 1000, cocMode: 'pixel', cocFactor: 1.5, cocRatio: 1500,
-  isBinocular: true, projectorHfov: 60, projectorVfov: 40, baseline: 65, cam1Tilt: 2, cam2Tilt: 2, syncCameras: true
+  isBinocular: true, projectorHfov: 60, projectorVfov: 40, baseline: 65, cam1Tilt: 2, cam2Tilt: 2
 };
 function close(actual, expected, tolerance = 1e-6) {
   assert.ok(Math.abs(actual - expected) < tolerance, `${actual} != ${expected}`);
@@ -101,4 +101,27 @@ test('projector can exclude a nonempty off-center stereo intersection', () => {
   const p = { ...defaults, cam1Tilt: 14, cam2Tilt: -14 };
   assert.ok(calculate(p).overlapWidthFocus > 0);
   assert.equal(calculate({ ...p, projectorHfov: 2 }).overlapWidthFocus, 0);
+});
+
+test('centered wide-baseline stereo keeps the convergence point inside the shared in-focus volume', async () => {
+  const { centerOnFocus } = await server.ssrLoadModule('/services/cameraCalculations.ts');
+  const p = centerOnFocus({ ...defaults, baseline: 300, focusDistance: 500 });
+  const r = calculate(p);
+  close(r.cam1AxialDof.focusDistance, Math.hypot(500, 150));
+  close(r.cam2AxialDof.focusDistance, Math.hypot(500, 150));
+  assert.ok(r.overlapNearDepth !== null && typeof r.overlapFarDepth === 'number');
+  assert.ok(r.overlapNearDepth < 500 && r.overlapFarDepth > 500);
+});
+
+test('off-center asymmetric overlap uses radial distance for VFOV without exceeding single-camera VFOV', () => {
+  const p = { ...defaults, projectorHfov: 100, projectorVfov: 100, cam1Tilt: 30, cam2Tilt: -25 };
+  const r = calculate(p);
+  assert.ok(r.overlapVfov > 0 && r.overlapVfov <= r.vfov + 1e-6);
+});
+
+test('thin-lens close-up magnification matches exact working distance formula', () => {
+  const r = calculate({ ...defaults, isBinocular: false, focalLength: 50, focusDistance: 100 });
+  close(r.magnification, 1.0);
+  close(r.thinLensObjectWidth, r.sensorWidth);
+  close(r.thinLensObjectHeight, r.sensorHeight);
 });

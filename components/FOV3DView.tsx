@@ -1,10 +1,8 @@
-
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, PerspectiveCamera, Grid, Text } from '@react-three/drei';
 import * as THREE from 'three';
-import { CameraParams, CalculationResults } from '../types';
-
+import { AxialDofRange, CameraParams, CalculationResults } from '../types';
 import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
 import { focusPlanes, viewPlanes, volumeVertices } from '../services/frustum';
 
@@ -26,22 +24,33 @@ interface PlaneProps {
 const DOFPlane = ({ dist, hfov, vfov, color, label, opacity = 0.1, labelYOffset = 0 }: PlaneProps) => {
   const hRad = (hfov / 2) * (Math.PI / 180);
   const vRad = (vfov / 2) * (Math.PI / 180);
-  const width = 2 * dist * Math.tan(hRad); // Z 方向宽度
-  const height = 2 * dist * Math.tan(vRad); // Y 方向高度
+  const width = 2 * dist * Math.tan(hRad); // Z direction width (m)
+  const height = 2 * dist * Math.tan(vRad); // Y direction height (m)
+
+  const { planeGeo, edgesGeo } = useMemo(() => {
+    const plane = new THREE.PlaneGeometry(width, height);
+    const edges = new THREE.EdgesGeometry(plane);
+    return { planeGeo: plane, edgesGeo: edges };
+  }, [width, height]);
+
+  useEffect(() => {
+    return () => {
+      planeGeo.dispose();
+      edgesGeo.dispose();
+    };
+  }, [planeGeo, edgesGeo]);
 
   return (
     <group position={[dist, 0, 0]} rotation={[0, -Math.PI / 2, 0]}>
-      <mesh>
-        <planeGeometry args={[width, height]} />
+      <mesh geometry={planeGeo}>
         <meshStandardMaterial color={color} transparent opacity={opacity} side={THREE.DoubleSide} depthWrite={false} />
       </mesh>
-      <lineSegments>
-        <edgesGeometry args={[new THREE.PlaneGeometry(width, height)]} />
+      <lineSegments geometry={edgesGeo}>
         <lineBasicMaterial color={color} transparent opacity={0.6} />
       </lineSegments>
       <Text
-        position={[width / 2 + 0.1, height / 2 + labelYOffset, 0]}
-        fontSize={0.08}
+        position={[width / 2 + 0.08, height / 2 + labelYOffset, 0]}
+        fontSize={0.075}
         color={color}
         anchorX="left"
         anchorY="middle"
@@ -53,35 +62,52 @@ const DOFPlane = ({ dist, hfov, vfov, color, label, opacity = 0.1, labelYOffset 
   );
 };
 
-const StereoOverlapVolume = ({ params, results }: Props) => {
-  const dNear = Number(results.nearLimit);
-  const dFar = results.farLimit === "Infinity" ? params.focusDistance * 2.5 : Number(results.farLimit);
-  const overlapGeometry = useMemo(() => {
+interface OverlapProps extends Props {
+  clipFarMm: number;
+}
+
+const StereoOverlapVolume = ({ params, results, clipFarMm }: OverlapProps) => {
+  const overlapData = useMemo(() => {
     const planes = viewPlanes(params, results.hfov, results.vfov).flat();
-    planes.push(...focusPlanes(params, dNear, Number(results.farLimit)));
-    // A finite far plane bounds the entire volume in camera coordinates.
-    const margin = 1 + Math.tan(results.hfov * Math.PI / 360);
-    const points = volumeVertices(planes, 0, dFar * margin);
+    planes.push(...focusPlanes(params, results.cam1AxialDof, results.cam2AxialDof));
+    const points = volumeVertices(planes, 0, clipFarMm);
     if (points.length < 4) return null;
-    return new ConvexGeometry(points.map(p => p.multiplyScalar(0.001)));
-  }, [params, results.hfov, results.vfov, results.farLimit, dNear, dFar]);
-  React.useEffect(() => () => overlapGeometry?.dispose(), [overlapGeometry]);
-  if (!overlapGeometry) return null;
+
+    const scaled = points.map(p => p.clone().multiplyScalar(0.001));
+    const geometry = new ConvexGeometry(scaled);
+    const edges = new THREE.EdgesGeometry(geometry);
+    geometry.computeBoundingBox();
+    const box = geometry.boundingBox!;
+    const labelPos: [number, number, number] = [
+      (box.min.x + box.max.x) / 2,
+      box.max.y + Math.max(0.08, (box.max.y - box.min.y) * 0.12),
+      (box.min.z + box.max.z) / 2
+    ];
+    return { geometry, edges, labelPos };
+  }, [params, results.hfov, results.vfov, results.cam1AxialDof, results.cam2AxialDof, clipFarMm]);
+
+  useEffect(() => {
+    return () => {
+      overlapData?.geometry.dispose();
+      overlapData?.edges.dispose();
+    };
+  }, [overlapData]);
+
+  if (!overlapData) return null;
 
   return (
     <group>
-      <mesh geometry={overlapGeometry}>
+      <mesh geometry={overlapData.geometry}>
         <meshStandardMaterial color="#10b981" transparent opacity={0.25} side={THREE.DoubleSide} />
       </mesh>
-      <lineSegments>
-        <edgesGeometry args={[overlapGeometry]} />
-        <lineBasicMaterial color="#10b981" opacity={0.5} transparent />
+      <lineSegments geometry={overlapData.edges}>
+        <lineBasicMaterial color="#10b981" opacity={0.55} transparent />
       </lineSegments>
       <Text
-        position={[(dNear + dFar) / 2000, 0.6, 0]}
-        fontSize={0.12}
+        position={overlapData.labelPos}
+        fontSize={0.1}
         color="#10b981"
-        fontWeight="black"
+        fontWeight="bold"
         anchorY="bottom"
         rotation={[0, -Math.PI / 2, 0]}
       >
@@ -91,67 +117,97 @@ const StereoOverlapVolume = ({ params, results }: Props) => {
   );
 };
 
-const CameraFrustum = ({ hfov, vfov, results, params, tilt, color, label, showFocus = true }: any) => {
-  const dist = params.focusDistance / 1000;
+interface CameraFrustumProps {
+  hfov: number;
+  vfov: number;
+  axialDof?: AxialDofRange;
+  farDrawDistM: number;
+  tilt: number;
+  color: string;
+  label: string;
+  showFocus?: boolean;
+}
+
+const CameraFrustum = ({
+  hfov,
+  vfov,
+  axialDof,
+  farDrawDistM,
+  tilt,
+  color,
+  label,
+  showFocus = true
+}: CameraFrustumProps) => {
   const hRad = (hfov / 2) * (Math.PI / 180);
   const vRad = (vfov / 2) * (Math.PI / 180);
-  const dNear = parseFloat(results.nearLimit as string) / 1000;
-  const dFar = results.farLimit === "Infinity" ? 0 : parseFloat(results.farLimit as string) / 1000;
-  const farDrawDist = dFar > 0 ? dFar : dist * 1.5;
-  
-  const planeWidth = 2 * farDrawDist * Math.tan(hRad);
-  const planeHeight = 2 * farDrawDist * Math.tan(vRad);
+  const planeWidth = 2 * farDrawDistM * Math.tan(hRad);
+  const planeHeight = 2 * farDrawDistM * Math.tan(vRad);
 
-  const frustumGeometry = useMemo(() => {
+  const { frustumGeometry, edgesGeometry } = useMemo(() => {
     const geo = new THREE.BufferGeometry();
     const p = [
       new THREE.Vector3(0, 0, 0),
-      new THREE.Vector3(farDrawDist, planeHeight/2, -planeWidth/2),
-      new THREE.Vector3(farDrawDist, planeHeight/2, planeWidth/2),
-      new THREE.Vector3(farDrawDist, -planeHeight/2, planeWidth/2),
-      new THREE.Vector3(farDrawDist, -planeHeight/2, -planeWidth/2),
+      new THREE.Vector3(farDrawDistM, planeHeight / 2, -planeWidth / 2),
+      new THREE.Vector3(farDrawDistM, planeHeight / 2, planeWidth / 2),
+      new THREE.Vector3(farDrawDistM, -planeHeight / 2, planeWidth / 2),
+      new THREE.Vector3(farDrawDistM, -planeHeight / 2, -planeWidth / 2)
     ];
     const vertices = new Float32Array([
       p[0].x, p[0].y, p[0].z, p[1].x, p[1].y, p[1].z, p[2].x, p[2].y, p[2].z,
       p[0].x, p[0].y, p[0].z, p[2].x, p[2].y, p[2].z, p[3].x, p[3].y, p[3].z,
       p[0].x, p[0].y, p[0].z, p[3].x, p[3].y, p[3].z, p[4].x, p[4].y, p[4].z,
-      p[0].x, p[0].y, p[0].z, p[4].x, p[4].y, p[4].z, p[1].x, p[1].y, p[1].z,
+      p[0].x, p[0].y, p[0].z, p[4].x, p[4].y, p[4].z, p[1].x, p[1].y, p[1].z
     ]);
     geo.setAttribute('position', new THREE.BufferAttribute(vertices, 3));
     geo.computeVertexNormals();
-    return geo;
-  }, [planeWidth, planeHeight, farDrawDist]);
+    const edges = new THREE.EdgesGeometry(geo);
+    return { frustumGeometry: geo, edgesGeometry: edges };
+  }, [planeWidth, planeHeight, farDrawDistM]);
+
+  useEffect(() => {
+    return () => {
+      frustumGeometry.dispose();
+      edgesGeometry.dispose();
+    };
+  }, [frustumGeometry, edgesGeometry]);
+
+  const dNearM = axialDof ? axialDof.nearLimit / 1000 : 0;
+  const dFocusM = axialDof ? axialDof.focusDistance / 1000 : 0;
+  const dFarM = axialDof && Number.isFinite(axialDof.farLimit) ? axialDof.farLimit / 1000 : 0;
 
   return (
-    <group rotation={[0, tilt * Math.PI / 180, 0]}>
+    <group rotation={[0, (tilt * Math.PI) / 180, 0]}>
       {/* Camera Body */}
       <mesh position={[-0.1, 0, 0]}>
         <boxGeometry args={[0.2, 0.15, 0.15]} />
         <meshStandardMaterial color="#0f172a" />
       </mesh>
       {/* Lens */}
-      <mesh position={[0.08, 0, 0]} rotation={[0, 0, -Math.PI/2]}>
+      <mesh position={[0.08, 0, 0]} rotation={[0, 0, -Math.PI / 2]}>
         <cylinderGeometry args={[0.05, 0.05, 0.1, 16]} />
         <meshStandardMaterial color="#334155" />
       </mesh>
-      
-      <Text position={[-0.1, 0.2, 0]} fontSize={0.08} color={color} fontWeight="bold" rotation={[0, -Math.PI/2, 0]}>
+
+      <Text position={[-0.1, 0.2, 0]} fontSize={0.08} color={color} fontWeight="bold" rotation={[0, -Math.PI / 2, 0]}>
         {label}
       </Text>
 
       <mesh geometry={frustumGeometry}>
         <meshStandardMaterial color={color} transparent opacity={0.05} side={THREE.DoubleSide} depthWrite={false} />
       </mesh>
-      <lineSegments>
-        <edgesGeometry args={[frustumGeometry]} />
-        <lineBasicMaterial color={color} opacity={0.2} transparent />
+      <lineSegments geometry={edgesGeometry}>
+        <lineBasicMaterial color={color} opacity={0.22} transparent />
       </lineSegments>
 
-      {showFocus && <>
-      <DOFPlane dist={dNear} hfov={hfov} vfov={vfov} color="#6366f1" label="NEAR" labelYOffset={-0.1} />
-      <DOFPlane dist={dist} hfov={hfov} vfov={vfov} color="#fbbf24" label="FOCUS" labelYOffset={0} />
-      {dFar > 0 && <DOFPlane dist={dFar} hfov={hfov} vfov={vfov} color="#94a3b8" label="FAR" labelYOffset={0.1} />}
-      </>}
+      {showFocus && axialDof && (
+        <>
+          <DOFPlane dist={dNearM} hfov={hfov} vfov={vfov} color="#6366f1" label="NEAR" labelYOffset={-0.08} />
+          <DOFPlane dist={dFocusM} hfov={hfov} vfov={vfov} color="#fbbf24" label="FOCUS" labelYOffset={0} />
+          {dFarM > 0 && (
+            <DOFPlane dist={dFarM} hfov={hfov} vfov={vfov} color="#94a3b8" label="FAR" labelYOffset={0.08} />
+          )}
+        </>
+      )}
     </group>
   );
 };
@@ -159,61 +215,100 @@ const CameraFrustum = ({ hfov, vfov, results, params, tilt, color, label, showFo
 const FOV3DView: React.FC<Props> = ({ params, results }) => {
   const baselineM = params.baseline / 1000;
 
+  // Unify far clipping across frusta and the stereo overlap volume when DOF extends to infinity
+  const infinityClipMm = params.focusDistance * 2.0;
+  const cam1Cos = Math.max(Math.cos((params.cam1Tilt * Math.PI) / 180), 0.1);
+  const cam2Cos = Math.max(Math.cos((params.cam2Tilt * Math.PI) / 180), 0.1);
+  const cam1DrawMm = Number.isFinite(results.cam1AxialDof.farLimit)
+    ? results.cam1AxialDof.farLimit
+    : (params.isBinocular ? infinityClipMm / cam1Cos : infinityClipMm);
+  const cam2DrawMm = Number.isFinite(results.cam2AxialDof.farLimit)
+    ? results.cam2AxialDof.farLimit
+    : infinityClipMm / cam2Cos;
+
+  const bothFinite = Number.isFinite(results.cam1AxialDof.farLimit) && Number.isFinite(results.cam2AxialDof.farLimit);
+  const overlapClipFarMm = bothFinite
+    ? Math.max(cam1DrawMm, cam2DrawMm) * (1 + Math.tan((results.hfov * Math.PI) / 360))
+    : infinityClipMm;
+
+  const projectorDrawMm = typeof results.overlapFarDepth === 'number' && Number.isFinite(results.overlapFarDepth)
+    ? Math.max(cam1DrawMm, cam2DrawMm, results.overlapFarDepth)
+    : infinityClipMm;
+
   return (
     <div className="bg-white p-6 rounded-xl shadow-lg border border-slate-200">
       <div className="flex items-center justify-between mb-4">
         <h3 className="text-xl font-bold text-slate-800 flex items-center gap-2 uppercase tracking-tighter italic">
           <i className="fas fa-vr-cardboard text-indigo-500"></i>
-          Stereo Spatial Reconstruction
+          {params.isBinocular ? 'Stereo Spatial Reconstruction' : 'Monocular Spatial Reconstruction'}
         </h3>
       </div>
-      
+
       <div className="relative w-full aspect-video bg-slate-950 rounded-2xl overflow-hidden border border-slate-900 shadow-inner">
         <Canvas shadows gl={{ antialias: true }}>
           <ambientLight intensity={0.7} />
           <pointLight position={[5, 5, 5]} intensity={1.5} />
           <OrbitControls makeDefault />
-          
-          <Grid 
-            infiniteGrid 
-            fadeDistance={25} 
-            cellColor="#1e293b" 
-            sectionSize={1} 
-            position={[0, -0.8, 0]} 
+
+          <Grid
+            infiniteGrid
+            fadeDistance={25}
+            cellColor="#1e293b"
+            sectionSize={1}
+            position={[0, -0.8, 0]}
           />
 
-          {/* Cam 1 现在位于 -Z (Top/Left) - 正 Tilt 向内转 (负向 Y 旋转) */}
+          {/* Cam 1 at -Z (Left) - positive cam1Tilt rotates inward (-Y rotation) */}
           <group position={params.isBinocular ? [0, 0, -baselineM / 2] : [0, 0, 0]}>
-            <CameraFrustum 
-              hfov={results.hfov} vfov={results.vfov} results={results} 
-              params={params} tilt={params.isBinocular ? -params.cam1Tilt : 0} color="#3b82f6" label="CAM 1 (Left/Top)"
+            <CameraFrustum
+              hfov={results.hfov}
+              vfov={results.vfov}
+              axialDof={results.cam1AxialDof}
+              farDrawDistM={cam1DrawMm / 1000}
+              tilt={params.isBinocular ? -params.cam1Tilt : 0}
+              color="#3b82f6"
+              label={params.isBinocular ? 'CAM 1 (Left)' : 'CAMERA'}
             />
           </group>
 
           {params.isBinocular && (
             <>
-              {/* Cam 2 现在位于 +Z (Bottom/Right) - 正 Tilt 向内转 (正向 Y 旋转) */}
+              {/* Cam 2 at +Z (Right) - positive cam2Tilt rotates inward (+Y rotation) */}
               <group position={[0, 0, baselineM / 2]}>
-                <CameraFrustum 
-                  hfov={results.hfov} vfov={results.vfov} results={results} 
-                  params={params} tilt={params.cam2Tilt} color="#a855f7" label="CAM 2 (Right/Bottom)"
+                <CameraFrustum
+                  hfov={results.hfov}
+                  vfov={results.vfov}
+                  axialDof={results.cam2AxialDof}
+                  farDrawDistM={cam2DrawMm / 1000}
+                  tilt={params.cam2Tilt}
+                  color="#a855f7"
+                  label="CAM 2 (Right)"
                 />
               </group>
-              <CameraFrustum hfov={params.projectorHfov} vfov={params.projectorVfov}
-                results={results} params={params} tilt={0} color="#f59e0b" label="PROJECTOR" showFocus={false} />
-              <StereoOverlapVolume params={params} results={results} />
+              <CameraFrustum
+                hfov={params.projectorHfov}
+                vfov={params.projectorVfov}
+                farDrawDistM={projectorDrawMm / 1000}
+                tilt={0}
+                color="#f59e0b"
+                label="PROJECTOR"
+                showFocus={false}
+              />
+              <StereoOverlapVolume params={params} results={results} clipFarMm={overlapClipFarMm} />
             </>
           )}
 
           <PerspectiveCamera makeDefault position={[-2.5, 2, 4.5]} fov={35} />
         </Canvas>
-        
+
         <div className="absolute top-4 left-4 bg-black/60 px-3 py-1.5 rounded-lg text-[10px] text-white border border-white/10 backdrop-blur-md font-mono uppercase tracking-widest">
-           3D Spatial Map (Aligned with 2D)
+          3D Spatial Map (Aligned with 2D)
         </div>
 
         <div className="absolute bottom-4 right-4 text-[9px] text-slate-500 font-bold uppercase tracking-widest pointer-events-none bg-black/40 p-2 rounded">
-          Z- : Left (Cam 1) | Z+ : Right (Cam 2) | X+ : Depth
+          {params.isBinocular
+            ? 'Z- : Left (Cam 1) | Z+ : Right (Cam 2) | X+ : Depth'
+            : 'Y+ : Up | Z : Horizontal | X+ : Depth'}
         </div>
       </div>
     </div>
