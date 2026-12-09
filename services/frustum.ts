@@ -1,0 +1,100 @@
+// Millimetres. X is forward, Y is up, Z is right. Each plane faces inward.
+import type { CameraParams } from '../types';
+import { Plane, Vector3 } from 'three';
+
+export function cameraPlanes(origin: number, yaw: number, hfov: number, vfov: number) {
+  const radians = Math.PI / 180;
+  const angle = yaw * radians;
+  const axis = new Vector3(Math.cos(angle), 0, Math.sin(angle));
+  const right = new Vector3(-Math.sin(angle), 0, Math.cos(angle));
+  const up = new Vector3(0, 1, 0);
+  const center = new Vector3(0, 0, origin);
+  const axes: [Vector3, number][] = [[right, hfov], [up, vfov]];
+  return axes.flatMap(([dir, fov]) =>
+    [-1, 1].map(sign => {
+      const normal = axis.clone().multiplyScalar(Math.tan(fov * radians / 2))
+        .addScaledVector(dir, sign).normalize();
+      return new Plane().setFromNormalAndCoplanarPoint(normal, center);
+    })
+  );
+}
+
+export function viewPlanes(params: CameraParams, hfov: number, vfov: number) {
+  if (!params.isBinocular) return [cameraPlanes(0, 0, hfov, vfov)];
+  return [
+    cameraPlanes(-params.baseline / 2, params.cam1Tilt, hfov, vfov),
+    cameraPlanes(params.baseline / 2, -params.cam2Tilt, hfov, vfov),
+    cameraPlanes(0, 0, params.projectorHfov, params.projectorVfov)
+  ];
+}
+
+// Clip each frustum along its own optical axis to obtain the common in-focus volume.
+export function focusPlanes(params: { isBinocular: boolean; baseline: number; cam1Tilt: number; cam2Tilt: number }, near: number, far: number) {
+  const poses = params.isBinocular
+    ? [[-params.baseline / 2, params.cam1Tilt], [params.baseline / 2, -params.cam2Tilt]]
+    : [[0, 0]];
+  return poses.flatMap(([origin, angle]) => {
+    const yaw = angle * Math.PI / 180;
+    const axis = new Vector3(Math.cos(yaw), 0, Math.sin(yaw));
+    const offset = origin * axis.z;
+    const planes = [new Plane(axis, -offset - near)];
+    if (Number.isFinite(far)) planes.push(new Plane(axis.clone().negate(), offset + far));
+    return planes;
+  });
+}
+
+function depthPlane(depth: number, sign = 1) {
+  return new Plane(new Vector3(sign, 0, 0), -sign * depth);
+}
+
+// A vertex of the clipped viewing volume is the intersection of three boundary planes.
+function vertex(a: Plane, b: Plane, c: Plane, bounds: Plane[]) {
+  const bc = new Vector3().crossVectors(b.normal, c.normal);
+  const determinant = a.normal.dot(bc);
+  if (Math.abs(determinant) < 1e-12) return;
+  const point = bc.multiplyScalar(-a.constant)
+    .addScaledVector(new Vector3().crossVectors(c.normal, a.normal), -b.constant)
+    .addScaledVector(new Vector3().crossVectors(a.normal, b.normal), -c.constant)
+    .divideScalar(determinant);
+  if (bounds.every(p => p.distanceToPoint(point) >= -1e-9 * Math.max(1, point.length()))) return point;
+}
+
+export function volumeVertices(planes: Plane[], near: number, far: number) {
+  const bounds = [...planes, depthPlane(near), depthPlane(far, -1)];
+  const points: Vector3[] = [];
+  for (let i = 0; i < bounds.length; i++) {
+    for (let j = 0; j < i; j++) {
+      for (let k = 0; k < j; k++) {
+        const p = vertex(bounds[i], bounds[j], bounds[k], bounds);
+        if (p && !points.some(q => q.distanceToSquared(p) < 1e-16)) points.push(p);
+      }
+    }
+  }
+  return points;
+}
+
+export function section(planes: Plane[], depth: number) {
+  const cut = depthPlane(depth);
+  const points: Vector3[] = [];
+  for (let i = 0; i < planes.length; i++) {
+    for (let j = 0; j < i; j++) {
+      const p = vertex(cut, planes[i], planes[j], planes);
+      if (p) points.push(p);
+    }
+  }
+  const left = Math.min(...points.map(p => p.z));
+  const right = Math.max(...points.map(p => p.z));
+  const top = Math.max(...points.map(p => p.y));
+  if (!(right > left && top > 0)) return { width: 0, height: 0, hfov: 0, dfov: 0, vfov: 0 };
+  const degrees = 180 / Math.PI;
+  let diagonal = 0;
+  for (const p of points) {
+    for (const q of points) diagonal = Math.max(diagonal, p.angleTo(q));
+  }
+  return {
+    width: right - left, height: 2 * top,
+    hfov: (Math.atan2(right, depth) - Math.atan2(left, depth)) * degrees,
+    vfov: 2 * Math.atan2(top, depth) * degrees,
+    dfov: diagonal * degrees
+  };
+}

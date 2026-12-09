@@ -1,6 +1,13 @@
 
 import { CameraParams, CalculationResults } from '../types';
 
+import { section, viewPlanes } from './frustum';
+
+export function centerOnFocus(params: Omit<CameraParams, 'cam1Tilt' | 'cam2Tilt'>): CameraParams {
+  const tilt = Math.atan2(params.baseline / 2, params.focusDistance) * 180 / Math.PI;
+  return { ...params, cam1Tilt: tilt, cam2Tilt: tilt };
+}
+
 export const calculateCameraMetrics = (params: CameraParams): CalculationResults => {
   const { 
     resWidth, resHeight, pixelSize, focalLength, aperture, 
@@ -42,48 +49,17 @@ export const calculateCameraMetrics = (params: CameraParams): CalculationResults
   const s = focusDistance;
   const H = (Math.pow(f, 2) / (N * coc)) + f;
 
-  const nearVal = (H * s) / (H + (s - f));
-  let farVal: number;
-  if (s >= H) {
-    farVal = Infinity;
-  } else {
-    const denominator = H - (s - f);
-    farVal = denominator <= 0 ? Infinity : (H * s) / denominator;
-  }
+  // H includes one focal length; use the same convention in both limits.
+  const nearVal = s * (H - f) / (H + s - 2 * f);
+  const farVal = s >= H ? Infinity : s * (H - f) / (H - s);
 
-  // 6. Stereo Overlap Calculation
-  const getOverlapWidth = (dist: number): number => {
-    if (!isBinocular || dist <= 0) return 2 * dist * tanH;
-    
-    const t1 = -cam1Tilt * (Math.PI / 180);
-    const lCamRightEdge = -baseline/2 + dist * Math.tan(t1 + hRadHalf);
-    const lCamLeftEdge = -baseline/2 + dist * Math.tan(t1 - hRadHalf);
-    
-    const t2 = cam2Tilt * (Math.PI / 180);
-    const rCamLeftEdge = baseline/2 - dist * Math.tan(t2 + hRadHalf);
-    const rCamRightEdge = baseline/2 - dist * Math.tan(t2 - hRadHalf);
-    
-    const overlapMax = Math.min(lCamRightEdge, rCamRightEdge);
-    const overlapMin = Math.max(lCamLeftEdge, rCamLeftEdge);
-    
-    return Math.max(0, overlapMax - overlapMin);
-  };
-
-  const overlapWidthFocus = getOverlapWidth(focusDistance);
-  const overlapWidthNear = getOverlapWidth(nearVal);
-  const overlapWidthFar = farVal === Infinity ? "Infinity" : getOverlapWidth(farVal);
-
-  // 系统等效 HFOV
-  const overlapHfov = isBinocular 
-    ? (2 * Math.atan(overlapWidthFocus / (2 * focusDistance)) * 180) / Math.PI 
-    : hfov;
-
-  // 重要修正：系统等效 DFOV
-  // 基于重合矩形 (overlapWidthFocus x objectHeight) 的对角线
-  const overlapDiagonalSize = Math.sqrt(Math.pow(overlapWidthFocus, 2) + Math.pow(objectHeight, 2));
-  const overlapDfov = isBinocular
-    ? (2 * Math.atan(overlapDiagonalSize / (2 * focusDistance)) * 180) / Math.PI
-    : dfov;
+  const planes = viewPlanes(params, hfov, vfov).flat();
+  const focus = section(planes, s);
+  const overlapWidthFocus = focus.width;
+  const overlapWidthNear = section(planes, nearVal).width;
+  const overlapWidthFar = farVal === Infinity ? "—" : section(planes, farVal).width;
+  const overlapHfov = focus.hfov;
+  const overlapDfov = focus.dfov;
 
   // Dimensions at limits
   const nearFovWidth = 2 * nearVal * tanH;
@@ -93,16 +69,11 @@ export const calculateCameraMetrics = (params: CameraParams): CalculationResults
 
   const totalDof = farVal === Infinity ? Infinity : farVal - nearVal;
 
-  let convergenceDist: number | string = "Parallel";
-  if (isBinocular) {
-    const t1 = Math.tan(cam1Tilt * Math.PI / 180);
-    const t2 = Math.tan(cam2Tilt * Math.PI / 180);
-    if (t1 + t2 > 0) {
-      convergenceDist = baseline / (t1 + t2);
-    } else {
-      convergenceDist = "Parallel";
-    }
-  }
+  const axisSlopeDifference = Math.tan(cam1Tilt * Math.PI / 180) + Math.tan(cam2Tilt * Math.PI / 180);
+  let convergenceDist = "平行";
+  if (baseline === 0) convergenceDist = axisSlopeDifference === 0 ? "光轴重合" : "0 mm";
+  else if (axisSlopeDifference > 0) convergenceDist = (baseline / axisSlopeDifference).toFixed(1) + " mm";
+  else if (axisSlopeDifference < 0) convergenceDist = "交于相机后方";
 
   return {
     sensorWidth,
@@ -112,8 +83,8 @@ export const calculateCameraMetrics = (params: CameraParams): CalculationResults
     dfov,
     objectWidth,
     objectHeight,
-    nearLimit: nearVal.toFixed(2),
-    farLimit: farVal === Infinity ? "Infinity" : farVal.toFixed(2),
+    nearLimit: nearVal,
+    farLimit: farVal === Infinity ? "Infinity" : farVal,
     totalDof: totalDof === Infinity ? "Infinity" : totalDof.toFixed(2),
     hyperfocal: H,
     coc,
@@ -122,11 +93,13 @@ export const calculateCameraMetrics = (params: CameraParams): CalculationResults
     nearFovHeight,
     farFovWidth: typeof farFovWidth === 'number' ? farFovWidth.toFixed(1) : farFovWidth,
     farFovHeight: typeof farFovHeight === 'number' ? farFovHeight.toFixed(1) : farFovHeight,
-    convergenceDist: typeof convergenceDist === 'number' ? convergenceDist.toFixed(1) : convergenceDist,
+    convergenceDist: convergenceDist,
     overlapWidthFocus,
     overlapWidthNear,
     overlapWidthFar: typeof overlapWidthFar === 'number' ? overlapWidthFar.toFixed(1) : overlapWidthFar,
     overlapHfov,
+    overlapHeight: focus.height,
+    overlapVfov: focus.vfov,
     overlapDfov
   };
 };

@@ -5,6 +5,9 @@ import { OrbitControls, PerspectiveCamera, Grid, Text } from '@react-three/drei'
 import * as THREE from 'three';
 import { CameraParams, CalculationResults } from '../types';
 
+import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
+import { focusPlanes, viewPlanes, volumeVertices } from '../services/frustum';
+
 interface Props {
   params: CameraParams;
   results: CalculationResults;
@@ -51,72 +54,19 @@ const DOFPlane = ({ dist, hfov, vfov, color, label, opacity = 0.1, labelYOffset 
 };
 
 const StereoOverlapVolume = ({ params, results }: Props) => {
-  const { baseline, cam1Tilt, cam2Tilt } = params;
-  const { hfov, vfov, nearLimit, farLimit } = results;
-  
-  const bM = baseline / 1000;
-  const hRadHalf = (hfov / 2) * (Math.PI / 180);
-  const vRadHalf = (vfov / 2) * (Math.PI / 180);
-  
-  const dNear = Math.max(0.1, parseFloat(nearLimit as string) / 1000);
-  const dFar = farLimit === "Infinity" ? dNear + 2 : parseFloat(farLimit as string) / 1000;
-
+  const dNear = Number(results.nearLimit);
+  const dFar = results.farLimit === "Infinity" ? params.focusDistance * 2.5 : Number(results.farLimit);
   const overlapGeometry = useMemo(() => {
-    const geo = new THREE.BufferGeometry();
-
-    const getOverlapEdges = (x: number) => {
-      // Cam 1 现在位于 -Z (对应 2D 视图的 Top)
-      // 向内转是 Right 转 -> 负向 Y 旋转
-      const t1 = -cam1Tilt * (Math.PI / 180);
-      const z1_min = -bM/2 + x * Math.tan(t1 - hRadHalf);
-      const z1_max = -bM/2 + x * Math.tan(t1 + hRadHalf);
-      
-      // Cam 2 现在位于 +Z (对应 2D 视图的 Bottom)
-      // 向内转是 Left 转 -> 正向 Y 旋转
-      const t2 = cam2Tilt * (Math.PI / 180);
-      const z2_min = bM/2 + x * Math.tan(t2 - hRadHalf);
-      const z2_max = bM/2 + x * Math.tan(t2 + hRadHalf);
-
-      // 相交部分
-      const zMax = Math.min(z1_max, z2_max);
-      const zMin = Math.max(z1_min, z2_min);
-      const yMax = x * Math.tan(vRadHalf);
-      
-      return { zMin, zMax, yMax };
-    };
-
-    const near = getOverlapEdges(dNear);
-    const far = getOverlapEdges(dFar);
-
-    if (near.zMax <= near.zMin || far.zMax <= far.zMin) return new THREE.BoxGeometry(0,0,0);
-
-    const vertices = new Float32Array([
-      // Near Plane
-      dNear,  near.yMax, near.zMin,
-      dNear,  near.yMax, near.zMax,
-      dNear, -near.yMax, near.zMax,
-      dNear, -near.yMax, near.zMin,
-      // Far Plane
-      dFar,  far.yMax, far.zMin,
-      dFar,  far.yMax, far.zMax,
-      dFar, -far.yMax, far.zMax,
-      dFar, -far.yMax, far.zMin,
-    ]);
-    
-    const indices = [
-      0, 1, 2, 0, 2, 3, // Near
-      4, 5, 6, 4, 6, 7, // Far
-      0, 1, 5, 0, 5, 4, // Top
-      2, 3, 7, 2, 7, 6, // Bottom
-      0, 3, 7, 0, 7, 4, // Left
-      1, 2, 6, 1, 6, 5  // Right
-    ];
-    
-    geo.setAttribute('position', new THREE.BufferAttribute(vertices, 3));
-    geo.setIndex(indices);
-    geo.computeVertexNormals();
-    return geo;
-  }, [bM, dNear, dFar, hRadHalf, vRadHalf, cam1Tilt, cam2Tilt]);
+    const planes = viewPlanes(params, results.hfov, results.vfov).flat();
+    planes.push(...focusPlanes(params, dNear, Number(results.farLimit)));
+    // A finite far plane bounds the entire volume in camera coordinates.
+    const margin = 1 + Math.tan(results.hfov * Math.PI / 360);
+    const points = volumeVertices(planes, 0, dFar * margin);
+    if (points.length < 4) return null;
+    return new ConvexGeometry(points.map(p => p.multiplyScalar(0.001)));
+  }, [params, results.hfov, results.vfov, results.farLimit, dNear, dFar]);
+  React.useEffect(() => () => overlapGeometry?.dispose(), [overlapGeometry]);
+  if (!overlapGeometry) return null;
 
   return (
     <group>
@@ -128,20 +78,20 @@ const StereoOverlapVolume = ({ params, results }: Props) => {
         <lineBasicMaterial color="#10b981" opacity={0.5} transparent />
       </lineSegments>
       <Text
-        position={[(dNear + dFar) / 2, 0.6, 0]}
+        position={[(dNear + dFar) / 2000, 0.6, 0]}
         fontSize={0.12}
         color="#10b981"
         fontWeight="black"
         anchorY="bottom"
         rotation={[0, -Math.PI / 2, 0]}
       >
-        ACTIVE STEREO OVERLAP
+        CAMERAS + PROJECTOR OVERLAP
       </Text>
     </group>
   );
 };
 
-const CameraFrustum = ({ hfov, vfov, results, params, tilt, color, label }: any) => {
+const CameraFrustum = ({ hfov, vfov, results, params, tilt, color, label, showFocus = true }: any) => {
   const dist = params.focusDistance / 1000;
   const hRad = (hfov / 2) * (Math.PI / 180);
   const vRad = (vfov / 2) * (Math.PI / 180);
@@ -197,9 +147,11 @@ const CameraFrustum = ({ hfov, vfov, results, params, tilt, color, label }: any)
         <lineBasicMaterial color={color} opacity={0.2} transparent />
       </lineSegments>
 
+      {showFocus && <>
       <DOFPlane dist={dNear} hfov={hfov} vfov={vfov} color="#6366f1" label="NEAR" labelYOffset={-0.1} />
       <DOFPlane dist={dist} hfov={hfov} vfov={vfov} color="#fbbf24" label="FOCUS" labelYOffset={0} />
       {dFar > 0 && <DOFPlane dist={dFar} hfov={hfov} vfov={vfov} color="#94a3b8" label="FAR" labelYOffset={0.1} />}
+      </>}
     </group>
   );
 };
@@ -234,7 +186,7 @@ const FOV3DView: React.FC<Props> = ({ params, results }) => {
           <group position={params.isBinocular ? [0, 0, -baselineM / 2] : [0, 0, 0]}>
             <CameraFrustum 
               hfov={results.hfov} vfov={results.vfov} results={results} 
-              params={params} tilt={-params.cam1Tilt} color="#3b82f6" label="CAM 1 (Left/Top)"
+              params={params} tilt={params.isBinocular ? -params.cam1Tilt : 0} color="#3b82f6" label="CAM 1 (Left/Top)"
             />
           </group>
 
@@ -247,6 +199,8 @@ const FOV3DView: React.FC<Props> = ({ params, results }) => {
                   params={params} tilt={params.cam2Tilt} color="#a855f7" label="CAM 2 (Right/Bottom)"
                 />
               </group>
+              <CameraFrustum hfov={params.projectorHfov} vfov={params.projectorVfov}
+                results={results} params={params} tilt={0} color="#f59e0b" label="PROJECTOR" showFocus={false} />
               <StereoOverlapVolume params={params} results={results} />
             </>
           )}

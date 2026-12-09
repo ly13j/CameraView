@@ -11,6 +11,8 @@ export interface CameraParams {
   cocRatio: number;
   // Binocular specific
   isBinocular: boolean;
+  projectorHfov: number; // Full horizontal projection angle in degrees
+  projectorVfov: number; // Full vertical projection angle in degrees
   baseline: number; // Distance between cams (mm)
   cam1Tilt: number; // Degrees (0 is straight)
   cam2Tilt: number; // Degrees (0 is straight)
@@ -44,5 +46,7 @@ export interface CalculationResults {
   overlapWidthFar: number | string;
   // 系统等效角度
   overlapHfov: number;
+  overlapHeight: number;
+  overlapVfov: number;
   overlapDfov: number;
 }

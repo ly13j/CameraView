@@ -4,31 +4,33 @@ import ParameterControls from './components/ParameterControls';
 import FOVVisualization from './components/FOVVisualization';
 import FOV3DView from './components/FOV3DView';
 import { CameraParams } from './types';
-import { calculateCameraMetrics } from './services/cameraCalculations';
+import { calculateCameraMetrics, centerOnFocus } from './services/cameraCalculations';
 
 const App: React.FC = () => {
-  const [params, setParams] = useState<CameraParams>({
-    resWidth: 2448, 
-    resHeight: 2048,
+  const [params, setParams] = useState<CameraParams>(() => centerOnFocus({
+    resWidth: 1600,
+    resHeight: 1200,
     pixelSize: 3.45,
-    focalLength: 25,
-    aperture: 2.8,
-    focusDistance: 1000, 
-    cocMode: 'pixel',
-    cocFactor: 1.5, 
-    cocRatio: 1500,
+    focalLength: 4.3,
+    aperture: 4,
+    focusDistance: 500,
+    cocMode: 'diagonal',
+    cocFactor: 1,
+    cocRatio: 1730,
     isBinocular: true,
-    baseline: 65, 
-    cam1Tilt: 2, 
-    cam2Tilt: 2,
+    baseline: 90,
+    projectorHfov: 60,
+    projectorVfov: 40,
     syncCameras: true
-  });
+  }));
 
   const [activeTab, setActiveTab] = useState<'2d' | '3d'>('3d');
 
   const results = useMemo(() => calculateCameraMetrics(params), [params]);
 
   const displayWidth = params.isBinocular ? results.overlapWidthFocus : results.objectWidth;
+  const displayHeight = params.isBinocular ? results.overlapHeight : results.objectHeight;
+  const angleLabel = (angle: number) => params.isBinocular && !displayWidth ? '无重合' : angle.toFixed(2) + '°';
   const currentHfov = params.isBinocular ? results.overlapHfov : results.hfov;
   const currentDfov = params.isBinocular ? results.overlapDfov : results.dfov;
 
@@ -81,8 +83,8 @@ const App: React.FC = () => {
                   icon: 'fa-arrows-left-right', 
                   color: params.isBinocular ? 'text-purple-400' : 'text-blue-400' 
                 },
-                { label: '视野高度 (H)', value: `${results.objectHeight.toFixed(1)} mm`, icon: 'fa-arrows-up-down', color: 'text-cyan-400' },
-                { label: '空间分辨率', value: `${results.spatialResolution.toFixed(4)} mm/px`, icon: 'fa-microscope', color: 'text-emerald-400' },
+                { label: '视野高度 (H)', value: `${displayHeight.toFixed(1)} mm`, icon: 'fa-arrows-up-down', color: 'text-cyan-400' },
+                { label: '单目标称采样间距', value: `${results.spatialResolution.toFixed(4)} mm/px`, icon: 'fa-microscope', color: 'text-emerald-400' },
                 { label: '景深 (DOF)', value: results.totalDof === "Infinity" ? "无穷远" : `${results.totalDof} mm`, icon: 'fa-layer-group', color: 'text-amber-400' }
               ].map((item, idx) => (
                 <div key={idx} className="bg-slate-900 border border-slate-800 p-5 rounded-2xl hover:border-slate-700 transition-colors">
@@ -104,7 +106,7 @@ const App: React.FC = () => {
                 </div>
                 {params.isBinocular && (
                   <span className="text-[10px] bg-emerald-500/10 text-emerald-400 px-3 py-1 rounded-full font-bold border border-emerald-500/20">
-                    汇聚点: {results.convergenceDist}mm
+                    汇聚点: {results.convergenceDist}
                   </span>
                 )}
               </div>
@@ -125,12 +127,12 @@ const App: React.FC = () => {
                 {/* Column 2: Angular FOV */}
                 <div className={`${params.isBinocular ? 'bg-purple-500/5 border-purple-500/10' : 'bg-indigo-500/5 border-indigo-500/10'} p-6 rounded-2xl border shadow-inner`}>
                   <span className={`text-[10px] ${params.isBinocular ? 'text-purple-400' : 'text-indigo-400'} uppercase font-black block mb-4 tracking-[0.15em]`}>
-                    {params.isBinocular ? '系统重合角度 (Stereo FOV)' : '角度视场 (Angular FOV)'}
+                    {params.isBinocular ? '双相机与投射器公共视场角' : '角度视场 (Angular FOV)'}
                   </span>
                   <div className="space-y-4">
                     <div className="flex justify-between items-center">
                       <span className="text-xs text-slate-400">有效 HFOV</span>
-                      <span className="text-base font-bold font-mono text-slate-200">{currentHfov.toFixed(2)}°</span>
+                      <span className="text-base font-bold font-mono text-slate-200">{angleLabel(currentHfov)}</span>
                     </div>
                     {params.isBinocular && (
                       <div className="flex justify-between items-center text-[10px] text-slate-500 italic">
@@ -139,11 +141,11 @@ const App: React.FC = () => {
                     )}
                     <div className="flex justify-between items-center">
                       <span className="text-xs text-slate-400">垂直 VFOV</span>
-                      <span className="text-base font-bold font-mono text-slate-200">{results.vfov.toFixed(2)}°</span>
+                      <span className="text-base font-bold font-mono text-slate-200">{angleLabel(params.isBinocular ? results.overlapVfov : results.vfov)}</span>
                     </div>
                     <div className="flex justify-between items-center pt-3 border-t border-slate-800">
                       <span className={`text-xs ${params.isBinocular ? 'text-purple-300' : 'text-indigo-300'} font-bold`}>对角线 DFOV</span>
-                      <span className={`text-base font-bold font-mono ${params.isBinocular ? 'text-purple-400' : 'text-indigo-400'}`}>{currentDfov.toFixed(2)}°</span>
+                      <span className={`text-base font-bold font-mono ${params.isBinocular ? 'text-purple-400' : 'text-indigo-400'}`}>{angleLabel(currentDfov)}</span>
                     </div>
                     {params.isBinocular && (
                       <div className="flex justify-between items-center text-[10px] text-slate-500 italic">
@@ -156,7 +158,7 @@ const App: React.FC = () => {
                 {/* Column 3: Object Plane Size */}
                 <div className="bg-emerald-500/5 p-6 rounded-2xl border border-emerald-500/10 shadow-inner">
                   <span className="text-[10px] text-emerald-400 uppercase font-black block mb-4 tracking-[0.15em]">
-                    {params.isBinocular ? '系统重合视野尺寸' : '物方视野尺寸'} (@ {params.focusDistance}mm)
+                    {params.isBinocular ? '双相机与投射器公共视野尺寸' : '物方视野尺寸'} (@ {params.focusDistance}mm)
                   </span>
                   <div className="space-y-4">
                     <div className="flex justify-between items-center">
@@ -165,13 +167,13 @@ const App: React.FC = () => {
                     </div>
                     <div className="flex justify-between items-center">
                       <span className="text-xs text-slate-400">视野高度 (H)</span>
-                      <span className="text-base font-bold font-mono text-slate-200">{results.objectHeight.toFixed(1)} mm</span>
+                      <span className="text-base font-bold font-mono text-slate-200">{displayHeight.toFixed(1)} mm</span>
                     </div>
                     <div className="flex justify-between items-center pt-3 border-t border-slate-800">
                       <span className="text-xs text-emerald-300 font-bold font-mono">
-                        {params.isBinocular ? '重合覆盖面积' : '总覆盖面积'}
+                        {params.isBinocular ? '重合外接尺寸' : '视野尺寸'}
                       </span>
-                      <span className="text-base font-bold font-mono text-emerald-400">{displayWidth.toFixed(0)} × {results.objectHeight.toFixed(0)} mm</span>
+                      <span className="text-base font-bold font-mono text-emerald-400">{displayWidth.toFixed(0)} × {displayHeight.toFixed(0)} mm</span>
                     </div>
                   </div>
                 </div>

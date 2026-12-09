@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict';
+import { after, test } from 'node:test';
+import { createServer } from 'vite';
+
+const server = await createServer({ optimizeDeps: { noDiscovery: true, include: [] }, server: { middlewareMode: true, hmr: false } });
+after(() => server.close());
+const { calculateCameraMetrics: calculate } = await server.ssrLoadModule('/services/cameraCalculations.ts');
+const { focusPlanes, viewPlanes, volumeVertices } = await server.ssrLoadModule('/services/frustum.ts');
+const defaults = {
+  resWidth: 2448, resHeight: 2048, pixelSize: 3.45, focalLength: 25, aperture: 2.8,
+  focusDistance: 1000, cocMode: 'pixel', cocFactor: 1.5, cocRatio: 1500,
+  isBinocular: true, projectorHfov: 60, projectorVfov: 40, baseline: 65, cam1Tilt: 2, cam2Tilt: 2, syncCameras: true
+};
+function close(actual, expected, tolerance = 1e-6) {
+  assert.ok(Math.abs(actual - expected) < tolerance, `${actual} != ${expected}`);
+}
+
+test('default toe-in width, first intersection, and optical axis crossing', () => {
+  const r = calculate(defaults);
+  close(r.overlapWidthFocus, 331.41102572);
+  assert.equal(r.convergenceDist, '930.7 mm');
+  const points = volumeVertices(viewPlanes(defaults, r.hfov, r.vfov).flat(), 0, 1000);
+  close(Math.min(...points.map(p => p.x)), 158.50394236);
+});
+
+test('asymmetric overlap is measured from the baseline midpoint', () => {
+  const p = { ...defaults, cam1Tilt: 5, cam2Tilt: 0 };
+  const r = calculate(p);
+  const rad = Math.PI / 180;
+  const half = r.hfov * rad / 2;
+  const left = Math.max(-32.5 + 1000 * Math.tan(5 * rad - half), 32.5 - 1000 * Math.tan(half));
+  const right = Math.min(-32.5 + 1000 * Math.tan(5 * rad + half), 32.5 + 1000 * Math.tan(half));
+  close(r.overlapHfov, (Math.atan(right / 1000) - Math.atan(left / 1000)) / rad);
+});
+
+test('disjoint and coincident frusta; monocular mode ignores stereo angles', () => {
+  const parallel = { ...defaults, cam1Tilt: 0, cam2Tilt: 0 };
+  const empty = calculate({ ...parallel, baseline: 400 });
+  for (const key of ['overlapWidthFocus', 'overlapHeight', 'overlapHfov', 'overlapVfov', 'overlapDfov']) {
+    assert.equal(empty[key], 0);
+  }
+  assert.equal(empty.convergenceDist, '平行');
+  assert.equal(calculate({ ...defaults, cam1Tilt: -2, cam2Tilt: -2 }).convergenceDist, '交于相机后方');
+  for (const p of [{ ...parallel, baseline: 0 }, { ...defaults, isBinocular: false }]) {
+    const r = calculate(p);
+    close(r.overlapWidthFocus, r.objectWidth);
+    close(r.overlapHeight, r.objectHeight);
+    close(r.overlapDfov, r.dfov);
+  }
+});
+
+test('thin-lens depth of field and continuous hyperfocal limit', () => {
+  const r = calculate(defaults);
+  close(r.nearLimit, 977.89526429);
+  close(r.farLimit, 1023.12717594);
+  const H = r.hyperfocal;
+  const far = delta => calculate({ ...defaults, focusDistance: H - delta }).farLimit;
+  assert.ok(far(0.001) > 999 * far(1));
+  assert.equal(far(0), 'Infinity');
+  assert.equal(far(-1), 'Infinity');
+});
+
+test('active volume respects the near and far planes along both tilted axes', () => {
+  const r = calculate(defaults);
+  const bounds = viewPlanes(defaults, r.hfov, r.vfov).flat();
+  const points = volumeVertices([...bounds, ...focusPlanes(defaults, r.nearLimit, r.farLimit)], 0, 2000);
+  assert.ok(points.length >= 4);
+  for (const point of points) {
+    for (const sign of [-1, 1]) {
+      const yaw = sign * 2 * Math.PI / 180;
+      const axial = point.x * Math.cos(yaw) + (point.z + sign * 32.5) * Math.sin(yaw);
+      assert.ok(axial >= r.nearLimit - 1e-6 && axial <= r.farLimit + 1e-6);
+    }
+  }
+});
+
+test('centered focus tracks baseline and focus-plane depth', async () => {
+  const { centerOnFocus } = await server.ssrLoadModule('/services/cameraCalculations.ts');
+  for (const [baseline, focusDistance] of [[90, 500], [90, 1000], [180, 500], [0, 500]]) {
+    const p = centerOnFocus({ ...defaults, baseline, focusDistance });
+    close(p.cam1Tilt, p.cam2Tilt);
+    close(Math.tan(p.cam1Tilt * Math.PI / 180) * focusDistance, baseline / 2);
+    if (baseline) assert.equal(calculate(p).convergenceDist, focusDistance.toFixed(1) + ' mm');
+  }
+});
+
+test('centered projector clips both axes independently and is ignored in monocular mode', () => {
+  const wide = calculate(defaults);
+  for (const [h, v] of [[4, 2], [4, 80], [80, 2]]) {
+    const p = { ...defaults, projectorHfov: h, projectorVfov: v };
+    const r = calculate(p);
+    close(r.overlapWidthFocus, Math.min(wide.overlapWidthFocus, 2000 * Math.tan(h * Math.PI / 360)));
+    if (v === 2) close(r.overlapHeight, 2000 * Math.tan(v * Math.PI / 360));
+    const mono = calculate({ ...p, isBinocular: false });
+    close(mono.overlapWidthFocus, mono.objectWidth);
+    close(mono.overlapHeight, mono.objectHeight);
+  }
+});
+
+test('projector can exclude a nonempty off-center stereo intersection', () => {
+  const p = { ...defaults, cam1Tilt: 14, cam2Tilt: -14 };
+  assert.ok(calculate(p).overlapWidthFocus > 0);
+  assert.equal(calculate({ ...p, projectorHfov: 2 }).overlapWidthFocus, 0);
+});

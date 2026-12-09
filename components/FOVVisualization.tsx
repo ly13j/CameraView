@@ -2,6 +2,30 @@
 import React from 'react';
 import { CameraParams, CalculationResults } from '../types';
 
+import { Plane } from 'three';
+import { focusPlanes, section, viewPlanes, volumeVertices } from '../services/frustum';
+
+type Point = [number, number];
+
+// Project all clipped vertices and trace the silhouette in screen coordinates.
+function outline(points: Point[]) {
+  points.sort(([ax, ay], [bx, by]) => ax - bx || ay - by);
+  const chain = (ordered: Point[]) => {
+    const result: Point[] = [];
+    for (const p of ordered) {
+      while (result.length >= 2) {
+        const [a, b] = result.slice(-2);
+        if ((b[0]-a[0])*(p[1]-a[1]) > (b[1]-a[1])*(p[0]-a[0])) break;
+        result.pop();
+      }
+      result.push(p);
+    }
+    result.pop();
+    return result;
+  };
+  return [...chain(points), ...chain(points.reverse())].map(p => p.join(',')).join(' ');
+}
+
 interface Props {
   params: CameraParams;
   results: CalculationResults;
@@ -19,139 +43,46 @@ const FOVVisualization: React.FC<Props> = ({ params, results }) => {
   const dFocus = params.focusDistance;
   const dFar = results.farLimit === "Infinity" ? dFocus * 2.5 : parseFloat(results.farLimit as string);
   
-  const dMax = dFar * 1.1;
+  const margin = 1 + Math.tan(results.hfov * Math.PI / 360);
+  const dMax = dFar * (params.isBinocular ? margin : 1.1);
 
-  // 双目重合起始距离 (汇聚点)
-  let stereoStartDist = 0;
-  if (params.isBinocular) {
-    const tan1 = Math.tan((results.hfov/2 - params.cam1Tilt) * Math.PI/180);
-    const tan2 = Math.tan((results.hfov/2 - params.cam2Tilt) * Math.PI/180);
-    stereoStartDist = params.baseline / (tan1 + tan2);
-  }
-
-  const getVisualX = (dist: number) => {
-    if (dist <= 0) return startX;
-    const progress = dist / dMax;
-    return startX + progress * availableWidth;
-  };
+  const devices = viewPlanes(params, results.hfov, results.vfov);
+  const common = devices.flat();
+  const focused = [...common, ...focusPlanes(params, dNear, Number(results.farLimit))];
+  const scale = availableWidth / dMax;
+  const getVisualX = (dist: number) => startX + dist * scale;
 
   const renderView = (type: 'top' | 'side') => {
     const isTop = type === 'top';
     const isBinocular = params.isBinocular;
-    const hfovRad = (results.hfov / 2) * (Math.PI / 180);
-    const vfovRad = (results.vfov / 2) * (Math.PI / 180);
-    const rad = isTop ? hfovRad : vfovRad;
-
-    // 单目模式下 baseline 为 0
-    const baselinePx = isBinocular && isTop ? Math.min(60, params.baseline / 2) : 0;
-
-    const getRayY = (dist: number, isCam1: boolean, isUpper: boolean, camY: number) => {
-      const vX = getVisualX(dist);
-      const visualDist = vX - startX; 
-      // 单目模式、侧视图或单相机视图时 Tilt 强制为 0
-      const currentTilt = (isBinocular && isTop) ? (isCam1 ? params.cam1Tilt : -params.cam2Tilt) : 0;
-      const tiltRad = currentTilt * (Math.PI / 180);
-      const angle = isUpper ? (tiltRad - rad) : (tiltRad + rad);
-      return camY + visualDist * Math.tan(angle);
-    };
-
-    const getOverlapBounds = (dist: number) => {
-      // 侧视图（垂直方向）不考虑双目水平重合，显示单相机（或系统）垂直 FOV
-      if (!isTop) {
-          const y1 = getRayY(dist, true, true, centerY);
-          const y2 = getRayY(dist, true, false, centerY);
-          return { yMin: y1, yMax: y2, exists: true };
-      }
-      // 单目顶视图
-      if (!isBinocular) {
-          const y1 = getRayY(dist, true, true, centerY);
-          const y2 = getRayY(dist, true, false, centerY);
-          return { yMin: y1, yMax: y2, exists: true };
-      }
-      // 双目顶视图：计算两相机重合部分
-      const c1y1 = getRayY(dist, true, true, centerY - baselinePx);
-      const c1y2 = getRayY(dist, true, false, centerY - baselinePx);
-      const c2y1 = getRayY(dist, false, true, centerY + baselinePx);
-      const c2y2 = getRayY(dist, false, false, centerY + baselinePx);
-      
-      const yMin = Math.max(c1y1, c2y1);
-      const yMax = Math.min(c1y2, c2y2);
-      return { yMin, yMax, exists: yMax > yMin };
-    };
-
-    const drawSingleCone = (camY: number, isCam1: boolean, color: string, opacity: number) => {
-      const vXMax = getVisualX(dMax);
-      const yUpper = getRayY(dMax, isCam1, true, camY);
-      const yLower = getRayY(dMax, isCam1, false, camY);
-      return (
-        <path
-          d={`M ${startX} ${camY} L ${vXMax} ${yUpper} L ${vXMax} ${yLower} Z`}
-          fill={color} fillOpacity={opacity} stroke={color} strokeWidth="1" strokeDasharray="4,2"
-        />
-      );
-    };
-
-    const drawStereoOverlap = () => {
-      const vXStart = getVisualX((isBinocular && isTop) ? stereoStartDist : 0);
-      const vXNear = getVisualX(dNear);
-      const vXFar = getVisualX(dFar);
-      const vXMax = getVisualX(dMax);
-
-      const bNear = getOverlapBounds(Math.max((isBinocular && isTop) ? stereoStartDist : 0, dNear));
-      const bFar = getOverlapBounds(dFar);
-      const bMax = getOverlapBounds(dMax);
-
-      return (
-        <g>
-          {/* 背景延伸 */}
-          <path
-            d={`M ${vXStart} ${centerY} L ${vXMax} ${bMax.yMin} L ${vXMax} ${bMax.yMax} Z`}
-            fill="#10b981" fillOpacity="0.02"
-          />
-          {/* 活动区域闪烁效果 (Near -> Far) */}
-          {dFar > dNear && bNear.exists && bFar.exists && (
-            <path
-              d={`
-                M ${vXNear} ${bNear.yMin}
-                L ${vXFar} ${bFar.yMin}
-                L ${vXFar} ${bFar.yMax}
-                L ${vXNear} ${bNear.yMax}
-                Z
-              `}
-              fill="#10b981" fillOpacity="0.15"
-              stroke="#10b981" strokeWidth="1.5" strokeDasharray="3,3"
-              className="animate-pulse"
-            />
-          )}
-        </g>
-      );
+    const baselinePx = isBinocular && isTop ? params.baseline * scale / 2 : 0;
+    const drawVolume = (planes: Plane[], near: number, far: number, color: string, opacity: number) => {
+      const vertices = volumeVertices(planes, near, far);
+      const points = outline(vertices.map(p => [getVisualX(p.x), centerY + (isTop ? p.z : -p.y) * scale]));
+      return <polygon points={points} fill={color} fillOpacity={opacity} stroke={color} strokeWidth="1" />;
     };
 
     const drawPlanes = () => {
       const planes = [
         { 
-          dist: dNear, color: "#6366f1", label: "NEAR LIMIT", weight: 2, 
-          w: isBinocular ? results.overlapWidthNear : results.nearFovWidth, 
-          h: results.nearFovHeight 
+          dist: dNear, color: "#6366f1", label: "NEAR LIMIT", weight: 2
         },
         { 
-          dist: dFocus, color: "#fbbf24", label: "FOCUS PLANE", weight: 4, 
-          w: isBinocular ? results.overlapWidthFocus : results.objectWidth, 
-          h: results.objectHeight 
+          dist: dFocus, color: "#fbbf24", label: "FOCUS PLANE", weight: 4
         },
         { 
-          dist: dFar, color: "#94a3b8", label: "FAR LIMIT", weight: 2, 
-          w: isBinocular ? results.overlapWidthFar : results.farFovWidth, 
-          h: results.farFovHeight 
+          dist: dFar, color: "#94a3b8", label: "FAR LIMIT", weight: 2
         }
       ];
 
       return planes.map((p, i) => {
         if (p.dist === Infinity || (p.label.includes("FAR") && results.farLimit === "Infinity") || p.dist <= 0) return null;
         const vX = getVisualX(p.dist);
-        const bounds = getOverlapBounds(p.dist);
-        const yTop = bounds.yMin;
-        const yBottom = bounds.yMax;
+        const slice = volumeVertices(common, p.dist, p.dist);
+        const offsets = slice.map(v => (isTop ? v.z : -v.y) * scale);
+        const yTop = centerY + (offsets.length ? Math.min(...offsets) : 0);
+        const yBottom = centerY + (offsets.length ? Math.max(...offsets) : 0);
+        const coverage = section(common, p.dist);
 
         const boxWidth = 175;
         const boxHeight = 85;
@@ -171,7 +102,7 @@ const FOVVisualization: React.FC<Props> = ({ params, results }) => {
               <line x1="-70" y1="34" x2="70" y2="34" stroke={p.color} strokeWidth="0.5" strokeOpacity="0.3" />
               <text x="0" y="55" fill="#1e293b" fontSize="13" fontWeight="bold" textAnchor="middle">DIST: {p.dist.toFixed(0)} mm</text>
               <text x="0" y="74" fill="#475569" fontSize="12" fontWeight="bold" textAnchor="middle">
-                FOV: {typeof p.w === 'number' ? Math.max(0, p.w).toFixed(0) : p.w} × {typeof p.h === 'number' ? p.h.toFixed(0) : p.h} mm
+                {coverage.width ? `FOV: ${coverage.width.toFixed(0)} × ${coverage.height.toFixed(0)} mm` : '无重合'}
               </text>
             </g>
           </g>
@@ -212,32 +143,17 @@ const FOVVisualization: React.FC<Props> = ({ params, results }) => {
            </defs>
            <rect width="100%" height="100%" fill="url(#grid2d)" />
 
-           {isBinocular && isTop ? (
-             <>
-               {drawSingleCone(centerY - baselinePx, true, '#3b82f6', 0.08)}
-               {drawSingleCone(centerY + baselinePx, false, '#a855f7', 0.08)}
-               {drawStereoOverlap()}
-               {drawPlanes()}
-               <g transform={`translate(${startX}, ${centerY - baselinePx})`}>
-                 <rect x="-24" y="-12" width="24" height="24" rx="4" fill="#3b82f6" />
-                 <text x="-12" y="-18" fill="#3b82f6" fontSize="11" fontWeight="900" textAnchor="middle">CAM 1</text>
+           {devices.map((planes, i) => (
+             <g key={i}>
+               {drawVolume(planes, 0, dMax, ['#3b82f6', '#a855f7', '#f59e0b'][i], 0.08)}
+               <g transform={`translate(${startX}, ${centerY + [-baselinePx, baselinePx, 0][i]})`}>
+                 <rect x="-24" y="-12" width="24" height="24" rx="4" fill={['#3b82f6', '#a855f7', '#f59e0b'][i]} />
+                 <text x="-12" y={[-18, 26, 4][i]} fill="white" fontSize="11" textAnchor="middle">{['CAM 1', 'CAM 2', 'PROJ'][i]}</text>
                </g>
-               <g transform={`translate(${startX}, ${centerY + baselinePx})`}>
-                 <rect x="-24" y="-12" width="24" height="24" rx="4" fill="#a855f7" />
-                 <text x="-12" y="28" fill="#a855f7" fontSize="11" fontWeight="900" textAnchor="middle">CAM 2</text>
-               </g>
-             </>
-           ) : (
-             <>
-               {drawSingleCone(centerY, true, '#3b82f6', 0.08)}
-               {drawStereoOverlap()}
-               {drawPlanes()}
-               <g transform={`translate(${startX}, ${centerY})`}>
-                 <rect x="-24" y="-12" width="24" height="24" rx="4" fill="#3b82f6" />
-                 <text x="-12" y="-18" fill="#3b82f6" fontSize="11" fontWeight="900" textAnchor="middle">CAMERA</text>
-               </g>
-             </>
-           )}
+             </g>
+           ))}
+           {drawVolume(focused, 0, dMax, '#10b981', 0.15)}
+           {drawPlanes()}
            {renderAxis()}
         </svg>
       </div>
