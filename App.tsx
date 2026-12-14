@@ -135,6 +135,7 @@ const App: React.FC = () => {
           <div className="lg:col-span-9 space-y-8 min-w-0">
             <RangePanel inputs={inputs} report={report} focus={params.focusDistance} coc={results.coc}
               onChange={setInputs} onApply={focusDistance => {
+                if (!Number.isFinite(focusDistance) || focusDistance <= params.focalLength) return;
                 setAutoTilt(false);
                 setParams({ ...params, focusDistance });
               }} />
@@ -151,18 +152,21 @@ const App: React.FC = () => {
               {[
                 {
                   label: params.isBinocular ? '有效重合宽度 (W)' : '视野宽度 (W)',
+                  sublabel: `@ 观察面 ${Number(inputs.observation.toFixed(1))} mm`,
                   value: sizeLabel(displayWidth),
                   icon: 'fa-arrows-left-right',
                   color: params.isBinocular ? 'text-purple-400' : 'text-blue-400'
                 },
                 {
                   label: params.isBinocular ? '外接高度 (H)' : '视野高度 (H)',
+                  sublabel: `@ 观察面 ${Number(inputs.observation.toFixed(1))} mm`,
                   value: sizeLabel(displayHeight),
                   icon: 'fa-arrows-up-down',
                   color: 'text-cyan-400'
                 },
                 {
                   label: '单目标称采样间距',
+                  sublabel: `@ 观察面 ${Number(inputs.observation.toFixed(1))} mm`,
                   value: `${pitch.toFixed(4)} mm/px`,
                   icon: 'fa-microscope',
                   color: 'text-emerald-400'
@@ -171,6 +175,7 @@ const App: React.FC = () => {
                   label: params.isBinocular
                     ? (hasFullFocus ? '满幅合焦景深' : '局部合焦景深')
                     : '景深 (DOF)',
+                  sublabel: `@ 对焦 ${Number(params.focusDistance.toFixed(1))} mm`,
                   value: dofSummary,
                   icon: 'fa-layer-group',
                   color: 'text-amber-400'
@@ -188,6 +193,9 @@ const App: React.FC = () => {
                   </div>
                   <div className="text-2xl font-black text-white font-mono tracking-tight">
                     {item.value}
+                  </div>
+                  <div className="text-[10px] text-slate-500 font-mono mt-1">
+                    {item.sublabel}
                   </div>
                 </div>
               ))}
@@ -333,7 +341,7 @@ const App: React.FC = () => {
                 <div className="bg-emerald-500/5 p-6 rounded-2xl border border-emerald-500/10 shadow-inner">
                   <span className="text-[10px] text-emerald-400 uppercase font-black block mb-4 tracking-[0.15em]">
                     {params.isBinocular ? '双相机与投射器公共视野尺寸' : '物方视野尺寸'} (@{' '}
-                    {inputs.observation}mm)
+                    {Number(inputs.observation.toFixed(1))}mm)
                   </span>
                   <div className="space-y-4">
                     <div className="flex justify-between items-center">

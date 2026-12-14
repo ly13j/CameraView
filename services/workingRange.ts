@@ -65,7 +65,11 @@ function solveFocus(limits: Limits[], f: number, coc: number, current: number) {
     if (front > back) hi = mid;
     else lo = mid;
   }
-  return { bestFocus: hi, bestStop: required(hi).stop, currentStop: required(current).stop };
+  if (hi <= f + 1e-6) return null;
+  const bestStop = required(hi).stop;
+  const currentStop = required(current).stop;
+  if (!Number.isFinite(bestStop) || !Number.isFinite(currentStop)) return null;
+  return { bestFocus: hi, bestStop, currentStop };
 }
 
 export function analyzeRange(p: CameraParams, r: CalculationResults, inputs: RangeInputs) {
@@ -87,9 +91,10 @@ export function analyzeRange(p: CameraParams, r: CalculationResults, inputs: Ran
       sigmaZ: sensitivity !== null && sigmaValid ? sensitivity * disparitySigma : null };
   };
   const valid = Number.isFinite(near) && Number.isFinite(far) && near > f && near < far;
-  const rows = valid ? [at(near), at((near + far) / 2), at(far)] : [];
-  // Positive area at both ends implies positive area throughout by convexity.
-  const visible = valid && rows.every(row => row.field.width > 0 && row.field.height > 0);
+  const rows = valid ? [at(near), at(p.focusDistance), at(far)] : [];
+  // Positive area at both range endpoints implies positive area throughout [near, far] by convexity.
+  // Keep endpoint check independent of p.focusDistance in case the focus plane lies outside [near, far].
+  const visible = valid && [rows[0], rows[2]].every(row => row.field.width > 0 && row.field.height > 0);
   const solution = visible ? solveFocus(axialLimits(p, common, near, far), f, r.coc, p.focusDistance) : null;
   const covered = solution !== null && solution.currentStop <= p.aperture + 1e-10;
   return { observation: at(observation), rows, valid, visible, solution, covered, stereo, sigmaValid };

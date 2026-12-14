@@ -12,7 +12,8 @@ interface Props {
 
 const dimensions = (s: { width: number; height: number }) =>
   s.width > 0 && s.height > 0 ? `${s.width.toFixed(1)} × ${s.height.toFixed(1)}` : '—';
-const stop = (n: number) => 'F' + (Math.ceil(n * 100) / 100).toFixed(2);
+const stop = (n: number) => 'F' + (Math.ceil(Math.max(0, n - 1e-9) * 100) / 100).toFixed(2);
+const formatDepth = (d: number) => Number(d.toFixed(3));
 
 export default function RangePanel({ inputs, report, focus, coc, onChange, onApply }: Props) {
   const { solution, rows, valid, visible, covered, observation, stereo, sigmaValid } = report;
@@ -37,25 +38,26 @@ export default function RangePanel({ inputs, report, focus, coc, onChange, onApp
           <label className="text-xs text-slate-300" key={key}>{label}
             <input name={key} type="number" step="any" min="0" disabled={key === 'disparitySigma' && !stereo}
               className="mt-1.5 w-full rounded-lg bg-slate-950 border border-slate-700 text-sky-200 px-3 py-2 text-base font-mono disabled:opacity-40"
-              value={key === 'observation' ? invalidObservation ?? inputs.observation
+              value={key === 'observation' ? invalidObservation ?? formatDepth(inputs.observation)
                 : Number.isFinite(inputs[key]) ? inputs[key] : ''}
               onChange={e => {
                 const value = e.target.valueAsNumber;
                 if (key === 'observation') {
-                  setInvalidObservation(value > 0 ? null : e.target.value);
-                  if (!(value > 0)) return;
+                  const ok = Number.isFinite(value) && value > 0;
+                  setInvalidObservation(ok ? null : e.target.value);
+                  if (!ok) return;
                 }
                 onChange({ ...inputs, [key]: value });
               }} />
           </label>
         ))}
       </div>
-      {invalidObservation !== null && <p role="alert">观察距离须为正数，暂时显示上次有效截面。</p>}
+      {invalidObservation !== null && <p role="alert">观察距离须为有限正数，暂时显示上次有效截面。</p>}
       {!valid && <p role="alert">最小工作距离须大于镜头焦距，且小于最大工作距离。</p>}
       {stereo && !sigmaValid && <p role="alert">请输入非负的视差标准差。</p>}
       <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
-        <span className="text-amber-300">固定对焦 {Number(focus.toFixed(3))} mm</span>
-        <span className="text-cyan-300">观察面 {observation.depth} mm · {state(observation)}</span>
+        <span className="text-amber-300">固定对焦 {formatDepth(focus)} mm</span>
+        <span className="text-cyan-300">观察面 {formatDepth(observation.depth)} mm · {state(observation)}</span>
         <span>内接视野 {dimensions(observation.field)} mm</span>
         {observation.sigmaZ !== null && <span>σZ {observation.sigmaZ.toFixed(5)} mm</span>}
         <span>弥散圆 {(coc * 1000).toFixed(2)} μm</span>
@@ -79,7 +81,7 @@ export default function RangePanel({ inputs, report, focus, coc, onChange, onApp
             <tr key={i} className="border-t border-slate-800">
               <td className="text-left py-3 pr-3"><button className="text-sky-300 underline underline-offset-4"
                 onClick={() => { setInvalidObservation(null); onChange({ ...inputs, observation: r.depth }); }}>
-                {['近端','中点','远端'][i]} {r.depth}</button></td>
+                {['近端','对焦','远端'][i]} {formatDepth(r.depth)}</button></td>
               <td className="pr-3">{dimensions(r.field)}</td>
               <td className="pr-3">{dimensions(r.sharp)}</td>
               <td className="pr-3">{r.pitch.toFixed(4)}</td>

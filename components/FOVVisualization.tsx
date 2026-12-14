@@ -318,11 +318,29 @@ const FOVVisualization: React.FC<Props> = ({ params, results, observation }) => 
             </g>
           ))}
           {drawPolygon(focusedVertices, '#10b981', 0.18)}
-          <line x1={getVisualX(dFocus)} x2={getVisualX(dFocus)} y1={topBound} y2={bottomBound}
-            stroke="#fbbf24" strokeDasharray="5 4" strokeWidth={2} />
-          <text x={getVisualX(dFocus)} y={topBound - 8} fill="#fbbf24" textAnchor="middle" fontSize={12}>
-            对焦 {dFocus.toFixed(1)} mm
-          </text>
+          {(() => {
+            const focusX = getVisualX(dFocus);
+            const labelX = Math.max(startX + 48, Math.min(svgWidth - 65, focusX));
+            return (
+              <g>
+                <line
+                  x1={focusX}
+                  x2={focusX}
+                  y1={topBound}
+                  y2={bottomBound}
+                  stroke="#fbbf24"
+                  strokeDasharray="5 4"
+                  strokeWidth={2}
+                />
+                <g transform={`translate(${labelX}, ${bottomBound - 22})`}>
+                  <rect x="-52" y="0" width="104" height="20" rx="6" fill="#020617" fillOpacity="0.88" stroke="#fbbf24" strokeOpacity="0.6" strokeWidth="1" />
+                  <text x="0" y="14" fill="#fbbf24" textAnchor="middle" fontSize="11" fontWeight="bold">
+                    对焦 {dFocus.toFixed(1)} mm
+                  </text>
+                </g>
+              </g>
+            );
+          })()}
           {renderDeviceMarkers()}
           {drawPlanes()}
           {renderAxis()}

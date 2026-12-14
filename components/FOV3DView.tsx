@@ -246,6 +246,42 @@ const CameraFrustum = ({
   );
 };
 
+const ObservationPlane = ({
+  depthM,
+  centerZM,
+  widthM,
+  heightM
+}: {
+  depthM: number;
+  centerZM: number;
+  widthM: number;
+  heightM: number;
+}) => {
+  const { planeGeo, edgesGeo } = useMemo(() => {
+    const plane = new THREE.PlaneGeometry(widthM, heightM);
+    const edges = new THREE.EdgesGeometry(plane);
+    return { planeGeo: plane, edgesGeo: edges };
+  }, [widthM, heightM]);
+
+  useEffect(() => {
+    return () => {
+      planeGeo.dispose();
+      edgesGeo.dispose();
+    };
+  }, [planeGeo, edgesGeo]);
+
+  return (
+    <group position={[depthM, 0, centerZM]} rotation={[0, Math.PI / 2, 0]}>
+      <mesh geometry={planeGeo}>
+        <meshBasicMaterial color="#22d3ee" transparent opacity={0.28} side={THREE.DoubleSide} depthWrite={false} />
+      </mesh>
+      <lineSegments geometry={edgesGeo}>
+        <lineBasicMaterial color="#22d3ee" transparent opacity={0.85} />
+      </lineSegments>
+    </group>
+  );
+};
+
 const FOV3DView: React.FC<Props & { observation: RangeReport['observation'] }> = ({ params, results, observation }) => {
   const { field, depth } = observation;
   const baselineM = params.baseline / 1000;
@@ -315,7 +351,7 @@ const FOV3DView: React.FC<Props & { observation: RangeReport['observation'] }> =
               hfov={results.hfov}
               vfov={results.vfov}
               axialDof={results.cam1AxialDof}
-              farDrawDistM={Math.max(cam1DrawMm, depth / cam1Cos) / 1000}
+              farDrawDistM={Math.max(cam1DrawMm, params.isBinocular ? depth / cam1Cos : depth) / 1000}
               tilt={params.isBinocular ? -params.cam1Tilt : 0}
               color="#3b82f6"
               label={params.isBinocular ? 'CAM 1' : 'CAMERA'}
@@ -363,17 +399,19 @@ const FOV3DView: React.FC<Props & { observation: RangeReport['observation'] }> =
             </>
           )}
 
-          {field.height > 0 && (
-            <mesh position={[depth / 1000, 0, field.centerZ / 1000]} rotation={[0, Math.PI / 2, 0]}>
-              <planeGeometry args={[field.width / 1000, field.height / 1000]} />
-              <meshBasicMaterial color="#22d3ee" transparent opacity={0.45} side={THREE.DoubleSide} depthWrite={false} />
-            </mesh>
+          {field.width > 0 && field.height > 0 && (
+            <ObservationPlane
+              depthM={depth / 1000}
+              centerZM={field.centerZ / 1000}
+              widthM={field.width / 1000}
+              heightM={field.height / 1000}
+            />
           )}
           <PerspectiveCamera makeDefault position={[-1.4, 0.95, 2.1]} fov={35} />
         </Canvas>
 
         <div className="absolute top-4 left-4 bg-black/60 px-3 py-1.5 rounded-lg text-[10px] text-white border border-white/10 backdrop-blur-md font-mono uppercase tracking-widest">
-          青色 · 观察面内接视野 {depth} mm / 黄色 · 对焦 {params.focusDistance} mm
+          青色 · 观察面内接视野 {Number(depth.toFixed(1))} mm / 黄色 · 对焦 {Number(params.focusDistance.toFixed(1))} mm
         </div>
 
         <div className="absolute bottom-4 right-4 text-[9px] text-slate-500 font-bold uppercase tracking-widest pointer-events-none bg-black/40 p-2 rounded">

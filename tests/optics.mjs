@@ -200,7 +200,7 @@ test('moving the section does not refocus or change range, even outside DOF', ()
   assert.deepEqual(a.solution, b.solution);
   assert.equal(b.observation.full, false);
   assert.ok(b.observation.field.width > a.observation.field.width);
-  assert.deepEqual(a.rows.map(r => r.depth), [400, 850, 1300]);
+  assert.deepEqual(a.rows.map(r => r.depth), [400, 600, 1300]);
   assert.ok(a.covered && a.rows.every(r => r.full));
   close(a.observation.field.height, 399.5, 0.02);
   close(a.observation.field.outerHeight, 416.18, 0.02);
@@ -251,4 +251,14 @@ test('S Ultra can lose full coverage while retaining a sharp region', () => {
   assert.ok(!r.covered && !r.observation.full);
   assert.ok(r.observation.sharp.width > 0 && r.observation.sharp.width < r.observation.field.width);
   assert.ok(report(p, { near: 325, far: 375 }).covered);
+});
+
+test('middle row tracks focusDistance without breaking visibility when focus lies outside [near, far]', () => {
+  // With baseline=200 and parallel cameras, frusta do not overlap at focus=100, but [400, 1300] is fully visible.
+  const p = { ...pro, baseline: 200, cam1Tilt: 0, cam2Tilt: 0, focusDistance: 100 };
+  const r = report(p, { near: 400, far: 1300, observation: 500 });
+  assert.deepEqual(r.rows.map(row => row.depth), [400, 100, 1300]);
+  assert.equal(r.rows[1].field.width, 0);
+  assert.equal(r.visible, true);
+  assert.ok(r.solution !== null && r.solution.bestFocus > p.focalLength);
 });
