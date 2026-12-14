@@ -6,7 +6,7 @@ const server = await createServer({ optimizeDeps: { noDiscovery: true, include: 
 after(() => server.close());
 const { calculateCameraMetrics: calculate } = await server.ssrLoadModule('/services/cameraCalculations.ts');
 const { focusPlanes, observationAxialExtent, viewPlanes, volumeVertices } = await server.ssrLoadModule('/services/frustum.ts');
-const { analyzeRange } = await server.ssrLoadModule('/services/workingRange.ts');
+const { analyzeRange, minimumDisplayedStop, selectSection } = await server.ssrLoadModule('/services/workingRange.ts');
 const defaults = {
   resWidth: 2448, resHeight: 2048, pixelSize: 3.45, focalLength: 25, aperture: 2.8,
   focusDistance: 1000, cocMode: 'pixel', cocFactor: 1.5, cocRatio: 1500,
@@ -193,6 +193,31 @@ const range = { near: 400, far: 1300, observation: 600, disparitySigma: 0.02 };
 function report(p = pro, overrides = {}) {
   return analyzeRange(p, calculate(p), { ...range, ...overrides });
 }
+
+test('selecting a section preserves its exact focus status at the near limit', () => {
+  const p = { ...defaults, isBinocular: false };
+  const inputs = { ...range, near: 977.895274, far: 1010.123456 };
+  const { rows } = report(p, inputs);
+  assert.ok(rows[0].full);
+  assert.equal(report(p, { ...inputs, observation: 977.895 }).observation.full, false);
+  for (const row of rows) {
+    const selected = selectSection(inputs, row);
+    assert.deepEqual(report(p, selected).observation, row);
+  }
+});
+
+test('the minimum displayed F-number satisfies the same threshold as range coverage', () => {
+  const inputs = { near: 400, far: 800 };
+  for (const [required, expected] of [[4, 4], [4 + 5e-11, 4], [4 + 5e-10, 4.01]]) {
+    // Near endpoint limits coverage for f=6 mm, focus=600 mm.
+    const p = { ...defaults, isBinocular: false, focalLength: 6, focusDistance: 600,
+      pixelSize: 5, cocFactor: 36 * (600 / 400 - 1) / (594 * 0.005 * required) };
+    const shown = minimumDisplayedStop(report(p, inputs).solution.currentStop);
+    assert.equal(shown, expected);
+    assert.ok(report({ ...p, aperture: shown }, inputs).covered);
+    assert.ok(!report({ ...p, aperture: shown - 0.01 }, inputs).covered);
+  }
+});
 
 test('tilted frusta reach both edges of the default observation field at 1 m', () => {
   const tilt = Math.atan2(45, 500) * 180 / Math.PI;

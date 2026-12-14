@@ -9,6 +9,19 @@ export interface RangeInputs {
   disparitySigma: number;
 }
 
+export function selectSection(inputs: RangeInputs, section: { depth: number }): RangeInputs {
+  return { ...inputs, observation: section.depth };
+}
+
+const meetsStop = (aperture: number, required: number) => required <= aperture + 1e-10;
+
+// Use the coverage check itself to decide whether the lower hundredth is sufficient.
+export function minimumDisplayedStop(required: number) {
+  const hundredths = Math.floor(required * 100);
+  const lower = hundredths / 100;
+  return meetsStop(lower, required) ? lower : (hundredths + 1) / 100;
+}
+
 // Each boundary height is affine in z and symmetric about y=0. Checking
 // both lateral endpoints therefore guarantees all four corners lie inside.
 export function inscribedSection(planes: Plane[], x: number) {
@@ -96,7 +109,7 @@ export function analyzeRange(p: CameraParams, r: CalculationResults, inputs: Ran
   // Keep endpoint check independent of p.focusDistance in case the focus plane lies outside [near, far].
   const visible = valid && [rows[0], rows[2]].every(row => row.field.width > 0 && row.field.height > 0);
   const solution = visible ? solveFocus(axialLimits(p, common, near, far), f, r.coc, p.focusDistance) : null;
-  const covered = solution !== null && solution.currentStop <= p.aperture + 1e-10;
+  const covered = solution !== null && meetsStop(p.aperture, solution.currentStop);
   return { observation: at(observation), rows, valid, visible, solution, covered, stereo, sigmaValid };
 }
 

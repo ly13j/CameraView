@@ -1,5 +1,5 @@
 import React from 'react';
-import type { RangeInputs, RangeReport } from '../services/workingRange';
+import { minimumDisplayedStop, selectSection, type RangeInputs, type RangeReport } from '../services/workingRange';
 
 interface Props {
   inputs: RangeInputs;
@@ -12,7 +12,7 @@ interface Props {
 
 const dimensions = (s: { width: number; height: number }) =>
   s.width > 0 && s.height > 0 ? `${s.width.toFixed(1)} × ${s.height.toFixed(1)}` : '—';
-const stop = (n: number) => 'F' + (Math.ceil(Math.max(0, n - 1e-9) * 100) / 100).toFixed(2);
+const stop = (n: number) => 'F' + minimumDisplayedStop(n).toFixed(2);
 const formatDepth = (d: number) => Number(d.toFixed(3));
 
 export default function RangePanel({ inputs, report, focus, coc, onChange, onApply }: Props) {
@@ -80,7 +80,7 @@ export default function RangePanel({ inputs, report, focus, coc, onChange, onApp
           <tbody>{rows.map((r,i) => (
             <tr key={i} className="border-t border-slate-800">
               <td className="text-left py-3 pr-3"><button className="text-sky-300 underline underline-offset-4"
-                onClick={() => { setInvalidObservation(null); onChange({ ...inputs, observation: formatDepth(r.depth) }); }}>
+                onClick={() => { setInvalidObservation(null); onChange(selectSection(inputs, r)); }}>
                 {['近端','对焦','远端'][i]} {formatDepth(r.depth)}</button></td>
               <td className="pr-3">{dimensions(r.field)}</td>
               <td className="pr-3">{dimensions(r.sharp)}</td>
