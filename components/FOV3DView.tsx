@@ -7,6 +7,8 @@ import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js'
 import { focusPlanes, viewPlanes, volumeVertices } from '../services/frustum';
 import { IndustrialCameraModel, ProjectorModel, StereoRigBar } from './CameraHardware3D';
 
+import type { RangeReport } from '../services/workingRange';
+
 interface Props {
   params: CameraParams;
   results: CalculationResults;
@@ -244,7 +246,8 @@ const CameraFrustum = ({
   );
 };
 
-const FOV3DView: React.FC<Props> = ({ params, results }) => {
+const FOV3DView: React.FC<Props & { observation: RangeReport['observation'] }> = ({ params, results, observation }) => {
+  const { field, depth } = observation;
   const baselineM = params.baseline / 1000;
   const focusM = params.focusDistance / 1000;
 
@@ -312,7 +315,7 @@ const FOV3DView: React.FC<Props> = ({ params, results }) => {
               hfov={results.hfov}
               vfov={results.vfov}
               axialDof={results.cam1AxialDof}
-              farDrawDistM={cam1DrawMm / 1000}
+              farDrawDistM={Math.max(cam1DrawMm, depth / cam1Cos) / 1000}
               tilt={params.isBinocular ? -params.cam1Tilt : 0}
               color="#3b82f6"
               label={params.isBinocular ? 'CAM 1' : 'CAMERA'}
@@ -330,7 +333,7 @@ const FOV3DView: React.FC<Props> = ({ params, results }) => {
                   hfov={results.hfov}
                   vfov={results.vfov}
                   axialDof={results.cam2AxialDof}
-                  farDrawDistM={cam2DrawMm / 1000}
+                  farDrawDistM={Math.max(cam2DrawMm, depth / cam2Cos) / 1000}
                   tilt={params.cam2Tilt}
                   color="#a855f7"
                   label="CAM 2"
@@ -342,7 +345,7 @@ const FOV3DView: React.FC<Props> = ({ params, results }) => {
                 kind="projector"
                 hfov={params.projectorHfov}
                 vfov={params.projectorVfov}
-                farDrawDistM={projectorDrawMm / 1000}
+                farDrawDistM={Math.max(projectorDrawMm, depth) / 1000}
                 tilt={0}
                 color="#f59e0b"
                 label="PROJECTOR"
@@ -360,11 +363,17 @@ const FOV3DView: React.FC<Props> = ({ params, results }) => {
             </>
           )}
 
+          {field.height > 0 && (
+            <mesh position={[depth / 1000, 0, field.centerZ / 1000]} rotation={[0, Math.PI / 2, 0]}>
+              <planeGeometry args={[field.width / 1000, field.height / 1000]} />
+              <meshBasicMaterial color="#22d3ee" transparent opacity={0.45} side={THREE.DoubleSide} depthWrite={false} />
+            </mesh>
+          )}
           <PerspectiveCamera makeDefault position={[-1.4, 0.95, 2.1]} fov={35} />
         </Canvas>
 
         <div className="absolute top-4 left-4 bg-black/60 px-3 py-1.5 rounded-lg text-[10px] text-white border border-white/10 backdrop-blur-md font-mono uppercase tracking-widest">
-          3D Spatial Map (Aligned with 2D)
+          青色 · 观察面内接视野 {depth} mm / 黄色 · 对焦 {params.focusDistance} mm
         </div>
 
         <div className="absolute bottom-4 right-4 text-[9px] text-slate-500 font-bold uppercase tracking-widest pointer-events-none bg-black/40 p-2 rounded">

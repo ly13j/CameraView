@@ -1,4 +1,6 @@
 import React, { useState, useMemo } from 'react';
+import RangePanel from './components/RangePanel';
+import { analyzeRange, RangeInputs } from './services/workingRange';
 import ParameterControls from './components/ParameterControls';
 import FOVVisualization from './components/FOVVisualization';
 import FOV3DView from './components/FOV3DView';
@@ -28,14 +30,16 @@ const App: React.FC = () => {
 
   const results = useMemo(() => calculateCameraMetrics(params), [params]);
 
-  const hasOverlap = !params.isBinocular || results.overlapWidthFocus > 0;
-  const displayWidth = params.isBinocular ? results.overlapWidthFocus : results.objectWidth;
-  const displayHeight = params.isBinocular ? results.overlapHeight : results.objectHeight;
+  const [autoTilt, setAutoTilt] = useState(true);
+  const [inputs, setInputs] = useState<RangeInputs>({ observation: 500, near: 250, far: 600, disparitySigma: 0.02 });
+  const report = useMemo(() => analyzeRange(params, results, inputs), [params, results, inputs]);
+  const { field, pitch } = report.observation;
+  const hasOverlap = field.width > 0;
+  const displayWidth = field.width;
+  const displayHeight = field.outerHeight;
   const angleLabel = (angle: number) => (!hasOverlap ? '无重合' : `${angle.toFixed(2)}°`);
   const sizeLabel = (val: number) => (!hasOverlap ? '无重合' : `${val.toFixed(1)} mm`);
-  const currentHfov = params.isBinocular ? results.overlapHfov : results.hfov;
-  const currentVfov = params.isBinocular ? results.overlapVfov : results.vfov;
-  const currentDfov = params.isBinocular ? results.overlapDfov : results.dfov;
+  const { hfov: currentHfov, vfov: currentVfov, dfov: currentDfov } = field;
   const isCloseUp = params.focusDistance < params.focalLength * 10;
 
   const hasFullFocus = params.isBinocular && results.fullFocusNearDepth !== null;
@@ -123,17 +127,22 @@ const App: React.FC = () => {
       <main className="max-w-[1600px] mx-auto px-6 py-8">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
           {/* Sidebar */}
-          <div className="lg:col-span-3 h-[calc(100vh-160px)] sticky top-24">
-            <ParameterControls params={params} onChange={setParams} />
+          <div className="lg:col-span-3 h-[calc(100vh-160px)] lg:sticky top-24">
+            <ParameterControls params={params} onChange={setParams} autoTilt={autoTilt} setAutoTilt={setAutoTilt} />
           </div>
 
           {/* Main Content */}
-          <div className="lg:col-span-9 space-y-8">
+          <div className="lg:col-span-9 space-y-8 min-w-0">
+            <RangePanel inputs={inputs} report={report} focus={params.focusDistance} coc={results.coc}
+              onChange={setInputs} onApply={focusDistance => {
+                setAutoTilt(false);
+                setParams({ ...params, focusDistance });
+              }} />
             <div className="min-h-[600px] bg-slate-900/40 rounded-3xl border border-slate-800 overflow-hidden shadow-inner backdrop-blur-sm relative">
               {activeTab === '3d' ? (
-                <FOV3DView params={params} results={results} />
+                <FOV3DView params={params} results={results} observation={report.observation} />
               ) : (
-                <FOVVisualization params={params} results={results} />
+                <FOVVisualization params={params} results={results} observation={report.observation} />
               )}
             </div>
 
@@ -147,14 +156,14 @@ const App: React.FC = () => {
                   color: params.isBinocular ? 'text-purple-400' : 'text-blue-400'
                 },
                 {
-                  label: params.isBinocular ? '有效视野高度 (H)' : '视野高度 (H)',
+                  label: params.isBinocular ? '外接高度 (H)' : '视野高度 (H)',
                   value: sizeLabel(displayHeight),
                   icon: 'fa-arrows-up-down',
                   color: 'text-cyan-400'
                 },
                 {
                   label: '单目标称采样间距',
-                  value: `${results.spatialResolution.toFixed(4)} mm/px`,
+                  value: `${pitch.toFixed(4)} mm/px`,
                   icon: 'fa-microscope',
                   color: 'text-emerald-400'
                 },
@@ -189,7 +198,7 @@ const App: React.FC = () => {
               <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl px-6 py-4 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <span className="font-bold text-amber-300">近摄/微距提示（s &lt; 10f）：</span>
-                  标称视场角采用工业远距针孔口径；考虑薄透镜呼吸效应（放大率 M = {results.magnification.toFixed(3)}×），单目精确物方视野约为{' '}
+                  标称视场角采用工业远距针孔口径；考虑薄透镜呼吸效应（放大率 M = {results.magnification.toFixed(3)}×），对焦面单目理论视野约为{' '}
                   <span className="font-mono font-bold text-white">
                     {results.thinLensObjectWidth.toFixed(1)} × {results.thinLensObjectHeight.toFixed(1)} mm
                   </span>
@@ -324,7 +333,7 @@ const App: React.FC = () => {
                 <div className="bg-emerald-500/5 p-6 rounded-2xl border border-emerald-500/10 shadow-inner">
                   <span className="text-[10px] text-emerald-400 uppercase font-black block mb-4 tracking-[0.15em]">
                     {params.isBinocular ? '双相机与投射器公共视野尺寸' : '物方视野尺寸'} (@{' '}
-                    {params.focusDistance}mm)
+                    {inputs.observation}mm)
                   </span>
                   <div className="space-y-4">
                     <div className="flex justify-between items-center">

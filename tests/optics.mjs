@@ -6,6 +6,7 @@ const server = await createServer({ optimizeDeps: { noDiscovery: true, include: 
 after(() => server.close());
 const { calculateCameraMetrics: calculate } = await server.ssrLoadModule('/services/cameraCalculations.ts');
 const { focusPlanes, viewPlanes, volumeVertices } = await server.ssrLoadModule('/services/frustum.ts');
+const { analyzeRange } = await server.ssrLoadModule('/services/workingRange.ts');
 const defaults = {
   resWidth: 2448, resHeight: 2048, pixelSize: 3.45, focalLength: 25, aperture: 2.8,
   focusDistance: 1000, cocMode: 'pixel', cocFactor: 1.5, cocRatio: 1500,
@@ -183,4 +184,71 @@ test('full-FOV in-focus depth gives non-zero full-width coverage at both limits'
   const shallow = calculate(centerOnFocus({ ...defaults, baseline: 300, focusDistance: 500 }));
   assert.equal(shallow.fullFocusNearDepth, null);
   assert.equal(shallow.fullFocusFarDepth, null);
+});
+
+const pro = { ...defaults, resWidth: 1600, resHeight: 1200, focalLength: 6, aperture: 5.6,
+  focusDistance: 600, baseline: 125, cam1Tilt: 5, cam2Tilt: 5, cocFactor: 2,
+  projectorHfov: 55, projectorVfov: 40 };
+const range = { near: 400, far: 1300, observation: 600, disparitySigma: 0.02 };
+function report(p = pro, overrides = {}) {
+  return analyzeRange(p, calculate(p), { ...range, ...overrides });
+}
+
+test('moving the section does not refocus or change range, even outside DOF', () => {
+  const a = report(), b = report(pro, { observation: 2200 });
+  assert.deepEqual(a.rows, b.rows);
+  assert.deepEqual(a.solution, b.solution);
+  assert.equal(b.observation.full, false);
+  assert.ok(b.observation.field.width > a.observation.field.width);
+  assert.deepEqual(a.rows.map(r => r.depth), [400, 850, 1300]);
+  assert.ok(a.covered && a.rows.every(r => r.full));
+  close(a.observation.field.height, 399.5, 0.02);
+  close(a.observation.field.outerHeight, 416.18, 0.02);
+});
+
+test('parallel solution has harmonic focus and correct aperture, single camera has no disparity', () => {
+  const p = { ...pro, isBinocular: false };
+  const r = report(p);
+  const s = 2 * 400 * 1300 / 1700;
+  close(r.solution.bestFocus, s);
+  close(r.solution.bestStop, 36 * 900 / (1700 * 0.0069 * (s - 6)));
+  assert.equal(r.observation.sigmaZ, null);
+  assert.equal(report({ ...pro, baseline: 0 }).observation.sensitivity, null);
+  close(report().observation.sigmaZ, 600 ** 2 * 0.00345 * 0.02 / (6 * 125));
+  assert.equal(report(pro, { disparitySigma: -1 }).observation.sigmaZ, null);
+});
+
+test('fixed geometry optimum for asymmetric yaw is sufficient and tight', () => {
+  const p = { ...pro, cam1Tilt: 6, cam2Tilt: 3 };
+  const { bestFocus, bestStop } = report(p).solution;
+  const tuned = { ...p, focusDistance: bestFocus, aperture: bestStop };
+  assert.ok(report(tuned).covered);
+  for (const offset of [-1, 1]) assert.ok(!report({ ...tuned, focusDistance: bestFocus + offset }).covered);
+  const r = calculate(tuned);
+  assert.ok(r.fullFocusNearDepth <= 400.00001 && r.fullFocusFarDepth >= 1299.99999);
+  const { field } = report(tuned).observation;
+  const planes = viewPlanes(tuned, r.hfov, r.vfov).flat();
+  for (const z of [field.minZ, field.maxZ]) {
+    for (const y of [-field.height / 2, field.height / 2]) {
+      assert.ok(planes.every(({normal: n, constant: c}) => n.x * 600 + n.y * y + n.z * z + c >= -1e-8));
+    }
+  }
+});
+
+test('invalid or disjoint intervals are never certified, projection limits the rectangle', () => {
+  for (const near of [0, 1300, 1400, NaN]) assert.equal(report(pro, { near }).valid, false);
+  const missing = report({ ...pro, baseline: 600, cam1Tilt: 0, cam2Tilt: 0 });
+  assert.equal(missing.solution, null);
+  assert.equal(missing.covered, false);
+  const beam = report({ ...pro, projectorVfov: 10 });
+  close(beam.observation.field.height, 1200 * Math.tan(5 * Math.PI / 180));
+});
+
+test('S Ultra can lose full coverage while retaining a sharp region', () => {
+  const p = { ...pro, resWidth: 2448, resHeight: 2048, focalLength: 12,
+    cam1Tilt: 4, cam2Tilt: 4, focusDistance: 350, aperture: 5.6 };
+  const r = report(p, { near: 325, far: 400, observation: 380 });
+  assert.ok(!r.covered && !r.observation.full);
+  assert.ok(r.observation.sharp.width > 0 && r.observation.sharp.width < r.observation.field.width);
+  assert.ok(report(p, { near: 325, far: 375 }).covered);
 });

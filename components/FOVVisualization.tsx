@@ -2,6 +2,7 @@ import React from 'react';
 import { CameraParams, CalculationResults } from '../types';
 import { Vector3 } from 'three';
 import { focusPlanes, sectionVertices, viewPlanes, volumeVertices } from '../services/frustum';
+import type { RangeReport } from '../services/workingRange';
 
 type Point = [number, number];
 
@@ -26,11 +27,12 @@ function outline(points: Point[]) {
 }
 
 interface Props {
+  observation: RangeReport['observation'];
   params: CameraParams;
   results: CalculationResults;
 }
 
-const FOVVisualization: React.FC<Props> = ({ params, results }) => {
+const FOVVisualization: React.FC<Props> = ({ params, results, observation }) => {
   const svgWidth = 800;
   const svgHeight = 550;
   const startX = 85;
@@ -68,7 +70,7 @@ const FOVVisualization: React.FC<Props> = ({ params, results }) => {
   const volumeFarRef = params.isBinocular && hasFiniteOverlapFar
     ? Math.max(dFar, results.overlapFarDepth as number)
     : dFar;
-  const dMax = Math.max(volumeFarRef, dFocus) * 1.15;
+  const dMax = Math.max(volumeFarRef, dFocus, observation.depth) * 1.15;
 
   const devices = viewPlanes(params, results.hfov, results.vfov);
   const common = devices.flat();
@@ -110,7 +112,7 @@ const FOVVisualization: React.FC<Props> = ({ params, results }) => {
     const drawPlanes = () => {
       const planes = [
         { dist: dNear, color: '#6366f1', label: 'NEAR LIMIT', weight: 2, isFar: false },
-        { dist: dFocus, color: '#fbbf24', label: 'WORKING PLANE', weight: 4, isFar: false },
+        { dist: observation.depth, color: '#22d3ee', label: '观察面 · 外接', weight: 4, isFar: false },
         { dist: dFar, color: '#94a3b8', label: 'FAR LIMIT', weight: 2, isFar: true }
       ];
 
@@ -316,6 +318,11 @@ const FOVVisualization: React.FC<Props> = ({ params, results }) => {
             </g>
           ))}
           {drawPolygon(focusedVertices, '#10b981', 0.18)}
+          <line x1={getVisualX(dFocus)} x2={getVisualX(dFocus)} y1={topBound} y2={bottomBound}
+            stroke="#fbbf24" strokeDasharray="5 4" strokeWidth={2} />
+          <text x={getVisualX(dFocus)} y={topBound - 8} fill="#fbbf24" textAnchor="middle" fontSize={12}>
+            对焦 {dFocus.toFixed(1)} mm
+          </text>
           {renderDeviceMarkers()}
           {drawPlanes()}
           {renderAxis()}

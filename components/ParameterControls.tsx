@@ -5,10 +5,11 @@ import { CameraParams } from '../types';
 interface Props {
   params: CameraParams;
   onChange: (newParams: CameraParams) => void;
+  autoTilt: boolean;
+  setAutoTilt: (enabled: boolean) => void;
 }
 
-const ParameterControls: React.FC<Props> = ({ params, onChange }) => {
-  const [autoTilt, setAutoTilt] = React.useState(true);
+const ParameterControls: React.FC<Props> = ({ params, onChange, autoTilt, setAutoTilt }) => {
   const [draft, setDraft] = React.useState<{ name: string; value: string } | null>(null);
   const [notice, setNotice] = React.useState<{ type: 'error' | 'info'; text: string } | null>(null);
 
@@ -60,7 +61,7 @@ const ParameterControls: React.FC<Props> = ({ params, onChange }) => {
     else if (name.startsWith('res') && !Number.isInteger(valueAsNumber))
       error = '像素数须为整数';
     else if (next.focusDistance <= next.focalLength)
-      error = '工作面深度须大于焦距';
+      error = '对焦距离须大于焦距';
     else {
       const halfAngle = halfHfovDeg(next);
       if (next.isBinocular && Math.max(Math.abs(next.cam1Tilt), Math.abs(next.cam2Tilt)) + halfAngle >= 90)
@@ -84,7 +85,7 @@ const ParameterControls: React.FC<Props> = ({ params, onChange }) => {
 
   const inputClasses =
     'w-full bg-slate-800/50 border border-slate-700 text-white text-sm rounded-lg focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500 block p-2.5 transition-all outline-none hover:bg-slate-800';
-  const labelClasses = 'block mb-1.5 text-[11px] font-bold text-slate-400 uppercase tracking-wider';
+  const labelClasses = 'block mb-1.5 text-[11px] font-bold text-slate-400 tracking-wider';
   const sectionHeader =
     'flex items-center gap-2 text-[10px] font-black text-blue-400 uppercase tracking-[0.2em] mb-4 mt-8 first:mt-0';
 
@@ -225,14 +226,14 @@ const ParameterControls: React.FC<Props> = ({ params, onChange }) => {
           </div>
           <div className="mt-4">
             <label className={labelClasses}>
-              {params.isBinocular ? '工作面深度 s (mm)' : '对焦物距 s (mm)'}
+              {params.isBinocular ? '对焦面距离 s (mm)' : '对焦物距 s (mm)'}
             </label>
             <input
               type="number"
-              step="10"
-              title="双目模式下，左右相机沿各自光轴自动对焦至距基线深度为 s 的工作平面，确保汇聚点位于公共合焦区内。"
+              step="any"
+              title="双目沿各自光轴对焦至深度 s。观察距离可独立调整。"
               name="focusDistance"
-              value={draft?.name === 'focusDistance' ? draft.value : params.focusDistance}
+              value={draft?.name === 'focusDistance' ? draft.value : Number(params.focusDistance.toFixed(4))}
               onChange={handleChange}
               className={inputClasses}
             />
@@ -255,7 +256,7 @@ const ParameterControls: React.FC<Props> = ({ params, onChange }) => {
                   if (Math.abs(next.cam1Tilt) + halfAngle >= 90) {
                     setNotice({
                       type: 'error',
-                      text: '自动汇聚角超出有效视场，请减小基线或增大工作面深度（保留上次有效计算）'
+                      text: '自动汇聚角超出有效视场，请减小基线或增大对焦距离（保留上次有效计算）'
                     });
                     return;
                   }
