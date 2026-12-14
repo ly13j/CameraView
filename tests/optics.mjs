@@ -5,7 +5,7 @@ import { createServer } from 'vite';
 const server = await createServer({ optimizeDeps: { noDiscovery: true, include: [] }, server: { middlewareMode: true, hmr: false } });
 after(() => server.close());
 const { calculateCameraMetrics: calculate } = await server.ssrLoadModule('/services/cameraCalculations.ts');
-const { focusPlanes, viewPlanes, volumeVertices } = await server.ssrLoadModule('/services/frustum.ts');
+const { focusPlanes, observationAxialExtent, viewPlanes, volumeVertices } = await server.ssrLoadModule('/services/frustum.ts');
 const { analyzeRange } = await server.ssrLoadModule('/services/workingRange.ts');
 const defaults = {
   resWidth: 2448, resHeight: 2048, pixelSize: 3.45, focalLength: 25, aperture: 2.8,
@@ -193,6 +193,23 @@ const range = { near: 400, far: 1300, observation: 600, disparitySigma: 0.02 };
 function report(p = pro, overrides = {}) {
   return analyzeRange(p, calculate(p), { ...range, ...overrides });
 }
+
+test('tilted frusta reach both edges of the default observation field at 1 m', () => {
+  const tilt = Math.atan2(45, 500) * 180 / Math.PI;
+  const p = { ...defaults, resWidth: 1600, resHeight: 1200, focalLength: 4.3, baseline: 90,
+    focusDistance: 500, cam1Tilt: tilt, cam2Tilt: tilt, projectorHfov: 55 };
+  const { field } = report(p, { observation: 1000 }).observation;
+  close(observationAxialExtent(1000, field, -45, tilt), 1046.670568);
+  close(observationAxialExtent(1000, field, 45, -tilt), 1046.670568);
+});
+
+test('observation extent respects off-center fields, empty sections and zero yaw', () => {
+  const field = { minZ: -150, maxZ: 300, width: 450, height: 200 };
+  close(observationAxialExtent(500, field, 40, -10),
+    500 * Math.cos(Math.PI / 18) + 190 * Math.sin(Math.PI / 18));
+  close(observationAxialExtent(500, field, 0, 0), 500);
+  close(observationAxialExtent(500, { ...field, width: 0 }, -40, 10), 500 / Math.cos(Math.PI / 18));
+});
 
 test('moving the section does not refocus or change range, even outside DOF', () => {
   const a = report(), b = report(pro, { observation: 2200 });

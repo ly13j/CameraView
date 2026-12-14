@@ -199,6 +199,20 @@ export interface SectionResult {
   maxY: number;
 }
 
+// Keep the optical axis reaching the observation plane and include its farthest
+// visible edge. With yaw only, axial distance is affine in Z and independent of Y.
+export function observationAxialExtent(
+  depth: number, field: SectionResult, originZ: number, yawDegrees: number
+) {
+  const yaw = yawDegrees * Math.PI / 180;
+  const cos = Math.cos(yaw);
+  const axisDepth = depth / Math.max(cos, 0.1);
+  if (field.width <= 0 || field.height <= 0) return axisDepth;
+  const sin = Math.sin(yaw);
+  const farZ = sin >= 0 ? field.maxZ : field.minZ;
+  return Math.max(axisDepth, depth * cos + (farZ - originZ) * sin);
+}
+
 export function sectionVertices(planes: Plane[], depth: number) {
   const cut = depthPlane(depth);
   const points: Vector3[] = [];

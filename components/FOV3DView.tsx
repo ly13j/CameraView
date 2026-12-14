@@ -4,7 +4,7 @@ import { OrbitControls, PerspectiveCamera, Grid, Text } from '@react-three/drei'
 import * as THREE from 'three';
 import { AxialDofRange, CameraParams, CalculationResults } from '../types';
 import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
-import { focusPlanes, viewPlanes, volumeVertices } from '../services/frustum';
+import { focusPlanes, observationAxialExtent, viewPlanes, volumeVertices } from '../services/frustum';
 import { IndustrialCameraModel, ProjectorModel, StereoRigBar } from './CameraHardware3D';
 
 import type { RangeReport } from '../services/workingRange';
@@ -315,6 +315,13 @@ const FOV3DView: React.FC<Props & { observation: RangeReport['observation'] }> =
     ? Math.max(cam1DrawMm, cam2DrawMm, results.overlapFarDepth)
     : infinityClipMm;
 
+  const cam1ObservationMm = params.isBinocular
+    ? observationAxialExtent(depth, field, -params.baseline / 2, params.cam1Tilt)
+    : depth;
+  const cam2ObservationMm = params.isBinocular
+    ? observationAxialExtent(depth, field, params.baseline / 2, -params.cam2Tilt)
+    : depth;
+
   const gridY = -Math.max(0.28, 0.25 * hardwareScale + 0.15);
 
   return (
@@ -351,7 +358,7 @@ const FOV3DView: React.FC<Props & { observation: RangeReport['observation'] }> =
               hfov={results.hfov}
               vfov={results.vfov}
               axialDof={results.cam1AxialDof}
-              farDrawDistM={Math.max(cam1DrawMm, params.isBinocular ? depth / cam1Cos : depth) / 1000}
+              farDrawDistM={Math.max(cam1DrawMm, cam1ObservationMm) / 1000}
               tilt={params.isBinocular ? -params.cam1Tilt : 0}
               color="#3b82f6"
               label={params.isBinocular ? 'CAM 1' : 'CAMERA'}
@@ -369,7 +376,7 @@ const FOV3DView: React.FC<Props & { observation: RangeReport['observation'] }> =
                   hfov={results.hfov}
                   vfov={results.vfov}
                   axialDof={results.cam2AxialDof}
-                  farDrawDistM={Math.max(cam2DrawMm, depth / cam2Cos) / 1000}
+                  farDrawDistM={Math.max(cam2DrawMm, cam2ObservationMm) / 1000}
                   tilt={params.cam2Tilt}
                   color="#a855f7"
                   label="CAM 2"
