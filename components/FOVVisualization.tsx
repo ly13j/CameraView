@@ -320,7 +320,9 @@ const FOVVisualization: React.FC<Props> = ({ params, results, observation }) => 
           {drawPolygon(focusedVertices, '#10b981', 0.18)}
           {(() => {
             const focusX = getVisualX(dFocus);
-            const labelX = Math.max(startX + 48, Math.min(svgWidth - 65, focusX));
+            const focusLabel = `对焦 ${dFocus.toFixed(1)} mm`;
+            const boxW = Math.max(104, Math.ceil(focusLabel.length * 8.5 + 18));
+            const labelX = Math.max(startX + boxW / 2, Math.min(svgWidth - 15 - boxW / 2, focusX));
             return (
               <g>
                 <line
@@ -333,9 +335,9 @@ const FOVVisualization: React.FC<Props> = ({ params, results, observation }) => 
                   strokeWidth={2}
                 />
                 <g transform={`translate(${labelX}, ${bottomBound - 22})`}>
-                  <rect x="-52" y="0" width="104" height="20" rx="6" fill="#020617" fillOpacity="0.88" stroke="#fbbf24" strokeOpacity="0.6" strokeWidth="1" />
+                  <rect x={-boxW / 2} y="0" width={boxW} height="20" rx="6" fill="#020617" fillOpacity="0.88" stroke="#fbbf24" strokeOpacity="0.6" strokeWidth="1" />
                   <text x="0" y="14" fill="#fbbf24" textAnchor="middle" fontSize="11" fontWeight="bold">
-                    对焦 {dFocus.toFixed(1)} mm
+                    {focusLabel}
                   </text>
                 </g>
               </g>
