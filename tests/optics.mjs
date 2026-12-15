@@ -7,6 +7,9 @@ after(() => server.close());
 const { calculateCameraMetrics: calculate } = await server.ssrLoadModule('/services/cameraCalculations.ts');
 const { focusPlanes, observationAxialExtent, viewPlanes, volumeVertices } = await server.ssrLoadModule('/services/frustum.ts');
 const { analyzeRange, minimumDisplayedStop, selectSection } = await server.ssrLoadModule('/services/workingRange.ts');
+const { COMPARISON_METRICS, createProductRecord } = await server.ssrLoadModule('/services/productStore.ts');
+const { buildComparisonWorkbook } = await server.ssrLoadModule('/services/productExport.ts');
+import * as XLSX from 'xlsx';
 const defaults = {
   resWidth: 2448, resHeight: 2048, pixelSize: 3.45, focalLength: 25, aperture: 2.8,
   focusDistance: 1000, cocMode: 'pixel', cocFactor: 1.5, cocRatio: 1500,
@@ -303,4 +306,29 @@ test('middle row tracks focusDistance without breaking visibility when focus lie
   assert.equal(r.rows[1].field.width, 0);
   assert.equal(r.visible, true);
   assert.ok(r.solution !== null && r.solution.bestFocus > p.focalLength);
+});
+
+test('product snapshots export a valid 3-sheet comparison Excel workbook', () => {
+  const a = createProductRecord('Pro-6mm', '双目广角方案', pro, range);
+  const b = createProductRecord('Pro-6mm', '单目对照方案', { ...pro, isBinocular: false }, range);
+  const wb = buildComparisonWorkbook([a, b]);
+  assert.deepEqual(wb.SheetNames, ['产品对比矩阵', '产品明细表', '工作范围截面明细']);
+
+  const matrix = XLSX.utils.sheet_to_json(wb.Sheets['产品对比矩阵'], { header: 1 });
+  // Duplicate product names are disambiguated for clear column headers
+  assert.deepEqual(matrix[0], ['参数分类', '对比指标', 'Pro-6mm', 'Pro-6mm (2)']);
+  assert.equal(matrix.length, COMPARISON_METRICS.length + 1);
+
+  const details = XLSX.utils.sheet_to_json(wb.Sheets['产品明细表'], { header: 1 });
+  assert.equal(details.length, 3);
+  assert.equal(details[1][0], 'Pro-6mm');
+  assert.equal(details[2][0], 'Pro-6mm (2)');
+
+  const sections = XLSX.utils.sheet_to_json(wb.Sheets['工作范围截面明细'], { header: 1 });
+  // Header + 3 rows per product (near / focus / far)
+  assert.equal(sections.length, 7);
+
+  // Confirm workbook serializes cleanly to a real xlsx binary buffer (PK zip header)
+  const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+  assert.ok(buf.length > 1000 && buf[0] === 0x50 && buf[1] === 0x4b);
 });

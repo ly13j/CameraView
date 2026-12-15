@@ -1,6 +1,13 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import RangePanel from './components/RangePanel';
+import ProductsPanel from './components/ProductsPanel';
 import { analyzeRange, RangeInputs } from './services/workingRange';
+import {
+  createProductRecord,
+  loadProducts,
+  ProductRecord,
+  saveProducts
+} from './services/productStore';
 import ParameterControls from './components/ParameterControls';
 import FOVVisualization from './components/FOVVisualization';
 import FOV3DView from './components/FOV3DView';
@@ -26,7 +33,12 @@ const App: React.FC = () => {
     })
   );
 
-  const [activeTab, setActiveTab] = useState<'2d' | '3d'>('3d');
+  const [activeTab, setActiveTab] = useState<'2d' | '3d' | 'products'>('3d');
+  const [savedProducts, setSavedProducts] = useState<ProductRecord[]>(() => loadProducts());
+
+  useEffect(() => {
+    saveProducts(savedProducts);
+  }, [savedProducts]);
 
   const results = useMemo(() => calculateCameraMetrics(params), [params]);
 
@@ -120,6 +132,21 @@ const App: React.FC = () => {
             >
               <i className="fas fa-project-diagram"></i> 2D 平面
             </button>
+            <button
+              onClick={() => setActiveTab('products')}
+              className={`px-5 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-2 ${
+                activeTab === 'products'
+                  ? 'bg-blue-600 text-white shadow-lg shadow-blue-500/20'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <i className="fas fa-table-columns"></i> 产品对比
+              {savedProducts.length > 0 && (
+                <span className="ml-0.5 px-1.5 py-0.5 rounded-full text-[10px] bg-white/15 font-mono">
+                  {savedProducts.length}
+                </span>
+              )}
+            </button>
           </div>
         </div>
       </header>
@@ -133,6 +160,48 @@ const App: React.FC = () => {
 
           {/* Main Content */}
           <div className="lg:col-span-9 space-y-8 min-w-0">
+            {activeTab === 'products' ? (
+              <ProductsPanel
+                params={params}
+                results={results}
+                rangeInputs={inputs}
+                report={report}
+                products={savedProducts}
+                onSaveNew={(name, notes) => {
+                  const record = createProductRecord(name, notes, params, inputs);
+                  setSavedProducts(prev => [record, ...prev]);
+                  return record;
+                }}
+                onUpdateProduct={(id, patch) => {
+                  setSavedProducts(prev =>
+                    prev.map(item =>
+                      item.id !== id
+                        ? item
+                        : {
+                            ...item,
+                            name: patch.name !== undefined ? patch.name : item.name,
+                            notes: patch.notes !== undefined ? patch.notes : item.notes,
+                            ...(patch.overwriteCurrent
+                              ? {
+                                  params: { ...params },
+                                  rangeInputs: { ...inputs },
+                                  savedAt: new Date().toISOString()
+                                }
+                              : {})
+                          }
+                    )
+                  );
+                }}
+                onDeleteProduct={id => setSavedProducts(prev => prev.filter(item => item.id !== id))}
+                onClearAll={() => setSavedProducts([])}
+                onLoadProduct={record => {
+                  setAutoTilt(false);
+                  setParams({ ...record.params });
+                  setInputs({ ...record.rangeInputs });
+                }}
+              />
+            ) : (
+            <>
             <RangePanel inputs={inputs} report={report} focus={params.focusDistance} coc={results.coc}
               onChange={setInputs} onApply={focusDistance => {
                 if (!Number.isFinite(focusDistance) || focusDistance <= params.focalLength) return;
@@ -374,6 +443,8 @@ const App: React.FC = () => {
                 </div>
               </div>
             </div>
+            </>
+            )}
 
           </div>
         </div>
